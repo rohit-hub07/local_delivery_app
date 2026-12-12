@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 interface DeliveryItem {
+  customerId?: string;
   customerName: string;
   customerPhone: string;
   customerAddress: string;
@@ -342,9 +343,6 @@ export async function generateAndDownloadReport(report: ReportData): Promise<voi
     yPosition -= 8;
 
     if (report.deliveries.length === 0) {
-      // Empty state: a bordered box with breathing room below the stat
-      // cards. yPosition only ever moves DOWN here (PDF origin is at the
-      // bottom-left), so nothing can overlap what was drawn above.
       const boxHeight = 52;
       const boxTop = yPosition - 6;
       page.drawRectangle({
@@ -369,122 +367,146 @@ export async function generateAndDownloadReport(report: ReportData): Promise<voi
       return;
     }
 
+    // Group by customer (stable order, first seen)
+    const groups: { key: string; items: DeliveryItem[] }[] = [];
+    const groupIndex = new Map<string, number>();
+    for (const item of report.deliveries) {
+      const key = item.customerId
+        ? `id:${item.customerId}`
+        : `fallback:${item.customerName}|${item.customerPhone}|${item.customerAddress}`;
+      const idx = groupIndex.get(key);
+      if (idx === undefined) {
+        groupIndex.set(key, groups.length);
+        groups.push({ key, items: [item] });
+      } else {
+        groups[idx].items.push(item);
+      }
+    }
+
     let { colWidths, verticalLines } = drawTableHeader();
+    let globalRowIndex = 0;
 
-    report.deliveries.forEach((item, rowIndex) => {
-      const isModified =
-        item.requestType === 'INCREASE' || item.requestType === 'DECREASE';
-      const qtyDisplay = isModified
-        ? `${item.baseQuantity} -> ${item.finalQuantity}*`
-        : item.finalQuantity;
+    for (const group of groups) {
+      for (let gi = 0; gi < group.items.length; gi++) {
+        const item = group.items[gi];
+        const isFirstRowOfGroup = gi === 0;
+        const isModified =
+          item.requestType === 'INCREASE' || item.requestType === 'DECREASE';
+        const qtyDisplay = isModified
+          ? `${item.baseQuantity} -> ${item.finalQuantity}*`
+          : item.finalQuantity;
 
-      let requestLabel = '-';
-      if (item.requestType) {
-        requestLabel = item.requestType;
-      }
-      const requestDetail = item.requestMessage
-        ? `${requestLabel}: ${item.requestMessage}`
-        : requestLabel;
+        let requestLabel = '-';
+        if (item.requestType) {
+          requestLabel = item.requestType;
+        }
+        const requestDetail = item.requestMessage
+          ? `${requestLabel}: ${item.requestMessage}`
+          : requestLabel;
 
-      // Wrap every cell to its column width so the full address (and every
-      // other field) is always visible — nothing is truncated or overflows.
-      const cellTexts = [
-        item.customerName || "-",
-        item.customerPhone || "-",
-        item.customerAddress || "-",
-        item.productName || "-",
-        qtyDisplay || "-",
-        requestDetail,
-      ];
-      const cellLines = cellTexts.map((text, col) =>
-        wrapLines(text, font, CELL_FONT_SIZE, colWidths[col] - CELL_PAD_X * 2)
-      );
-      const maxLines = Math.max(...cellLines.map((l) => l.length));
-      const rowHeight = maxLines * CELL_LINE_HEIGHT + CELL_PAD_Y * 2;
+        const customerNameText = isFirstRowOfGroup ? (item.customerName || '-') : '';
+        const customerPhoneText = isFirstRowOfGroup ? (item.customerPhone || '-') : '';
+        const customerAddressText = isFirstRowOfGroup ? (item.customerAddress || '-') : '';
 
-      // If the full wrapped row would spill past the bottom margin, start a
-      // new page and redraw headers so columns keep lining up.
-      if (yPosition - rowHeight < MARGIN_BOTTOM) {
-        drawFooter();
-        page = pdfDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-        pageNum++;
-        yPosition = PAGE_HEIGHT - MARGIN_TOP;
-        drawHeader();
-        const headerState = drawTableHeader();
-        colWidths = headerState.colWidths;
-        verticalLines = headerState.verticalLines;
-      }
+        const cellTexts = [
+          customerNameText,
+          customerPhoneText,
+          customerAddressText,
+          item.productName || '-',
+          qtyDisplay || '-',
+          requestDetail,
+        ];
+        const cellLines = cellTexts.map((text, col) =>
+          wrapLines(text || '-', font, CELL_FONT_SIZE, colWidths[col] - CELL_PAD_X * 2)
+        );
+        const maxLines = Math.max(...cellLines.map((l) => l.length));
+        const rowHeight = maxLines * CELL_LINE_HEIGHT + CELL_PAD_Y * 2;
 
-      const rowY = yPosition - rowHeight;
+        if (yPosition - rowHeight < MARGIN_BOTTOM) {
+          drawFooter();
+          page = pdfDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+          pageNum++;
+          yPosition = PAGE_HEIGHT - MARGIN_TOP;
+          drawHeader();
+          const headerState = drawTableHeader();
+          colWidths = headerState.colWidths;
+          verticalLines = headerState.verticalLines;
+        }
 
-      if (rowIndex % 2 === 1) {
-        page.drawRectangle({
-          x: MARGIN_LEFT,
-          y: rowY,
-          width: CONTENT_WIDTH,
-          height: rowHeight,
-          color: rgb(0.97, 0.98, 0.99),
-        });
-      }
+        const rowY = yPosition - rowHeight;
 
-      page.drawLine({
-        start: { x: MARGIN_LEFT, y: rowY },
-        end: { x: PAGE_WIDTH - MARGIN_RIGHT, y: rowY },
-        color: rgb(0.89, 0.91, 0.94),
-        thickness: 0.5,
-      });
+        if (globalRowIndex % 2 === 1) {
+          page.drawRectangle({
+            x: MARGIN_LEFT,
+            y: rowY,
+            width: CONTENT_WIDTH,
+            height: rowHeight,
+            color: rgb(0.97, 0.98, 0.99),
+          });
+        }
 
-      for (const vl of verticalLines) {
         page.drawLine({
-          start: { x: vl, y: rowY },
-          end: { x: vl, y: rowY + rowHeight },
+          start: { x: MARGIN_LEFT, y: rowY },
+          end: { x: PAGE_WIDTH - MARGIN_RIGHT, y: rowY },
           color: rgb(0.89, 0.91, 0.94),
           thickness: 0.5,
         });
-      }
 
-      let cellX = MARGIN_LEFT;
-      for (let col = 0; col < cellLines.length; col++) {
-        const textColor =
-          col === 4 && isModified
-            ? rgb(0.31, 0.27, 0.89)
-            : col === 5 && item.requestType
-              ? rgb(
-                getRequestBadgeColor(item.requestType).text[0] / 255,
-                getRequestBadgeColor(item.requestType).text[1] / 255,
-                getRequestBadgeColor(item.requestType).text[2] / 255
-              )
-              : rgb(0.06, 0.09, 0.17);
-
-        const lines = cellLines[col];
-        for (let li = 0; li < lines.length; li++) {
-          const line = lines[li];
-          const baselineY = yPosition - CELL_PAD_Y - CELL_FONT_SIZE - li * CELL_LINE_HEIGHT;
-          if (col === 4) {
-            // Center the quantity inside its narrow column
-            const w = font.widthOfTextAtSize(line, CELL_FONT_SIZE);
-            page.drawText(line, {
-              x: cellX + (colWidths[col] - w) / 2,
-              y: baselineY,
-              size: CELL_FONT_SIZE,
-              font: isModified ? fontBold : font,
-              color: textColor,
-            });
-          } else {
-            page.drawText(line, {
-              x: cellX + CELL_PAD_X,
-              y: baselineY,
-              size: CELL_FONT_SIZE,
-              font,
-              color: textColor,
-            });
-          }
+        for (const vl of verticalLines) {
+          page.drawLine({
+            start: { x: vl, y: rowY },
+            end: { x: vl, y: rowY + rowHeight },
+            color: rgb(0.89, 0.91, 0.94),
+            thickness: 0.5,
+          });
         }
-        cellX += colWidths[col];
-      }
 
-      yPosition = rowY;
-    });
+        let cellX = MARGIN_LEFT;
+        for (let col = 0; col < cellLines.length; col++) {
+          const textColor =
+            col === 4 && isModified
+              ? rgb(0.31, 0.27, 0.89)
+              : col === 5 && item.requestType
+                ? rgb(
+                  getRequestBadgeColor(item.requestType).text[0] / 255,
+                  getRequestBadgeColor(item.requestType).text[1] / 255,
+                  getRequestBadgeColor(item.requestType).text[2] / 255
+                )
+                : rgb(0.06, 0.09, 0.17);
+
+          const lines = cellLines[col];
+          for (let li = 0; li < lines.length; li++) {
+            const line = lines[li];
+            if (line === '-') {
+              continue;
+            }
+            const baselineY = yPosition - CELL_PAD_Y - CELL_FONT_SIZE - li * CELL_LINE_HEIGHT;
+            if (col === 4) {
+              const w = font.widthOfTextAtSize(line, CELL_FONT_SIZE);
+              page.drawText(line, {
+                x: cellX + (colWidths[col] - w) / 2,
+                y: baselineY,
+                size: CELL_FONT_SIZE,
+                font: isModified ? fontBold : font,
+                color: textColor,
+              });
+            } else {
+              page.drawText(line, {
+                x: cellX + CELL_PAD_X,
+                y: baselineY,
+                size: CELL_FONT_SIZE,
+                font,
+                color: textColor,
+              });
+            }
+          }
+          cellX += colWidths[col];
+        }
+
+        yPosition = rowY;
+        globalRowIndex++;
+      }
+    }
 
     yPosition -= 6;
   };
