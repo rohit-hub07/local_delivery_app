@@ -71,6 +71,7 @@ export interface VendorTotalRevenue {
 
 export interface DailyDeliveryReportItem {
   subscriptionId: string;
+  customerId: string;
   customerName: string;
   customerPhone: string;
   customerAddress: string;
@@ -829,6 +830,7 @@ export class SubscriptionService {
           include: {
             user: {
               select: {
+                id: true,
                 name: true,
                 phone: true,
                 address: true,
@@ -869,6 +871,7 @@ export class SubscriptionService {
 
       deliveries.push({
         subscriptionId: subscription.id,
+        customerId: subscription.vendorCustomers.customerId,
         customerName: subscription.vendorCustomers.user.name,
         customerPhone: subscription.vendorCustomers.user.phone,
         customerAddress: subscription.vendorCustomers.user.address,
