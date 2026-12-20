@@ -332,3 +332,74 @@ export const updateProfileController = async (req: Request, res: Response) => {
     })
   }
 }
+
+export const deleteAccount = async (req: Request, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user) {
+      return res.status(401).json({
+        message: "Unauthorized",
+        success: false,
+      });
+    }
+
+    if (user.phone === "9999999999") {
+      return res.status(403).json({
+        message: "This account cannot be deleted",
+        success: false,
+      });
+    }
+
+    const existingUser = await db.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, phone: true },
+    });
+
+    if (!existingUser) {
+      return res.status(404).json({
+        message: "User not found",
+        success: false,
+      });
+    }
+
+    const verifiedOtp = await db.otpVerification.findFirst({
+      where: {
+        phone: existingUser.phone,
+        purpose: "DELETE_ACCOUNT",
+        isVerified: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (!verifiedOtp) {
+      return res.status(403).json({
+        success: false,
+        message: "Phone number is not verified. Please verify OTP before deleting the account.",
+      });
+    }
+
+    await db.$transaction([
+      db.otpVerification.deleteMany({ where: { phone: existingUser.phone } }),
+      db.user.delete({ where: { id: existingUser.id } }),
+    ]);
+
+    res.clearCookie("token", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "strict",
+      path: "/",
+      expires: new Date(0),
+    });
+
+    return res.status(200).json({
+      message: "Account deleted successfully",
+      success: true,
+    });
+  } catch (error: any) {
+    console.log("Error while deleting account: ", error.message);
+    return res.status(500).json({
+      message: "Internal server error",
+      success: false,
+    });
+  }
+}

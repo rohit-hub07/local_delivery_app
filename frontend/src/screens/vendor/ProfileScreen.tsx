@@ -13,6 +13,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -41,13 +42,14 @@ const COLORS = {
 }
 
 const ProfileScreen = () => {
-  const { logout } = useAuthStore();
+  const { logout, sendOtp } = useAuthStore();
   const insets = useSafeAreaInsets();
   const { isTablet, gutter, ms } = useResponsive();
   const avatarSize = ms(92);
   // Destructure vendorAccount from your store
   const { vendorProfileDetails, updateVendorProfile, uploadVendorImage } = useVendorContextStore();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
+  const [deleting, setDeleting] = useState(false);
 
   // Extract vendorProfile based on your exact API response structure
   const profile = vendorProfileDetails;
@@ -153,6 +155,36 @@ const ProfileScreen = () => {
                 },
               ]
             );
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeleteAccount = () => {
+    const phone = profile?.user?.phone;
+    if (!phone) {
+      Alert.alert('Error', 'Phone number not found. Please re-login and try again.');
+      return;
+    }
+    Alert.alert(
+      'Delete account?',
+      'This permanently deletes your account, business profile, products, and data. An OTP will be sent to your phone to confirm.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Send OTP',
+          style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              await sendOtp(phone, 'DELETE_ACCOUNT');
+              navigation.navigate('OtpVerification', { phone, purpose: 'DELETE_ACCOUNT' });
+            } catch (error: any) {
+              Alert.alert('Could not send OTP', error?.message ?? 'Please try again.');
+            } finally {
+              setDeleting(false);
+            }
           },
         },
       ]
@@ -280,9 +312,35 @@ const ProfileScreen = () => {
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel="Log out"
+          disabled={deleting}
         >
           <Feather name="log-out" size={18} color={COLORS.danger} />
           <Text style={styles.logoutButtonText}>Log out</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.deleteAccountButton}
+          onPress={handleDeleteAccount}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Delete account"
+          disabled={deleting}
+        >
+          {deleting ? (
+            <ActivityIndicator size="small" color={COLORS.danger} />
+          ) : (
+            <Text style={styles.deleteAccountText}>Delete account</Text>
+          )}
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.privacyLink}
+          onPress={() => Linking.openURL(`${(process.env.EXPO_PUBLIC_BACKEND_URL ?? "").trim()}/privacy-policy`)}
+          activeOpacity={0.7}
+          accessibilityRole="link"
+          accessibilityLabel="Privacy policy"
+        >
+          <Text style={styles.privacyText}>Privacy Policy</Text>
         </TouchableOpacity>
 
       </ScrollView>
@@ -580,6 +638,25 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
     fontSize: 16,
     fontWeight: '600',
+  },
+  deleteAccountButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    marginTop: 6,
+  },
+  deleteAccountText: {
+    color: COLORS.danger,
+    fontSize: 14,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  privacyLink: { marginTop: 10, alignSelf: 'center', paddingVertical: 8 },
+  privacyText: {
+    color: COLORS.textTertiary,
+    fontSize: 13,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
   },
   avatarImage: {
     width: 92,

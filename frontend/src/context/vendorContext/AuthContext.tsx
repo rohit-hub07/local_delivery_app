@@ -25,7 +25,7 @@ export type UpdateProfileTypes = {
   address?: string
 }
 
-export type OtpPurpose = "SIGNUP" | "LOGIN" | "CHANGE_PHONE"
+export type OtpPurpose = "SIGNUP" | "LOGIN" | "CHANGE_PHONE" | "DELETE_ACCOUNT"
 
 export enum RoleTypes {
   VENDOR = "VENDOR",
@@ -54,6 +54,7 @@ interface AuthState {
   signup: (credentials: SignupTypes) => Promise<any>
   updateProfile: (data: UpdateProfileTypes) => Promise<any>
   logout: () => Promise<any>
+  deleteAccount: () => Promise<any>
   sendOtp: (phone: string, purpose: OtpPurpose) => Promise<any>
   verifyOtp: (phone: string, code: string, purpose: OtpPurpose) => Promise<any>
   resendOtp: (phone: string, purpose: OtpPurpose) => Promise<any>
@@ -160,6 +161,24 @@ export const useAuthStore = create<AuthState>()(
           useVendorContextStore.getState().resetVendorProfile()
           useSocketStore.getState().disconnectSocket()
           set({ user: null });
+        }
+      },
+
+      deleteAccount: async () => {
+        try {
+          await unregisterPushToken().catch(() => {});
+          const res = await axiosInstance.delete("/auth/delete-account");
+          if (res.data?.success) {
+            useVendorContextStore.getState().resetVendorProfile();
+            useSocketStore.getState().disconnectSocket();
+            await AsyncStorage.removeItem("auth-storage");
+            set({ user: null });
+            return res.data;
+          }
+          throw new Error(res.data?.message ?? "Failed to delete account");
+        } catch (error: any) {
+          const message = error?.response?.data?.message ?? error?.response?.data?.error ?? error.message ?? "Failed to delete account";
+          throw new Error(message);
         }
       },
 

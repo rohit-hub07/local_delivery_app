@@ -16,7 +16,12 @@ const PhoneSchema = z
       "Phone number must be a valid 10-digit Indian mobile number (starts with 6-9).",
   });
 
-const OtpPurposeSchema = z.enum(["SIGNUP", "LOGIN", "CHANGE_PHONE"] as const);
+const OtpPurposeSchema = z.enum([
+  "SIGNUP",
+  "LOGIN",
+  "CHANGE_PHONE",
+  "DELETE_ACCOUNT",
+] as const);
 
 const CodeSchema = z
   .string()
@@ -65,8 +70,8 @@ export const sendOtpHandler = async (req: Request, res: Response) => {
 
     const { phone, purpose } = parsed.data;
 
-    // For login, make sure the account exists before spending an SMS.
-    if (purpose === "LOGIN" && !(await userExists(phone))) {
+    // For login/delete-account, make sure the account exists before spending an SMS.
+    if ((purpose === "LOGIN" || purpose === "DELETE_ACCOUNT") && !(await userExists(phone))) {
       return res.status(404).json({
         success: false,
         message: USER_NOT_FOUND_MESSAGE,
@@ -168,8 +173,8 @@ export const resendOtpHandler = async (req: Request, res: Response) => {
 
     const { phone, purpose } = parsed.data;
 
-    // Keep resend consistent with the initial login send.
-    if (purpose === "LOGIN" && !(await userExists(phone))) {
+    // Keep resend consistent with the initial send.
+    if ((purpose === "LOGIN" || purpose === "DELETE_ACCOUNT") && !(await userExists(phone))) {
       return res.status(404).json({
         success: false,
         message: USER_NOT_FOUND_MESSAGE,
