@@ -63,6 +63,7 @@ enum OtpPurpose {
   SIGNUP
   LOGIN
   CHANGE_PHONE
+  DELETE_ACCOUNT
 }
 
 model User {

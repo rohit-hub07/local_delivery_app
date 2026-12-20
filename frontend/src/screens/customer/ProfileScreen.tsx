@@ -3,14 +3,19 @@ import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, Scr
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useAuthStore } from '../../context/vendorContext/AuthContext';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useResponsive } from '../../utils/responsive';
 import { COLORS, SHADOWS } from '../../theme/tokens';
 
 const ProfileScreen = () => {
   const { width, isTablet, isLargeTablet, isSmallDevice, gutter, maxWidth, rf, ms, columns } = useResponsive();
   void isLargeTablet; void isSmallDevice; void columns; void maxWidth;
-  const { logout, user, authUser, updateProfile } = useAuthStore();
+  const { logout, user, authUser, updateProfile, sendOtp } = useAuthStore();
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<NativeStackNavigationProp<any>>();
+
+  const [deleting, setDeleting] = useState<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -110,6 +115,35 @@ const ProfileScreen = () => {
     ]);
   };
 
+  const handleDeleteAccount = () => {
+    if (!user?.phone) {
+      Alert.alert('Error', 'Phone number not found. Please re-login and try again.');
+      return;
+    }
+    Alert.alert(
+      'Delete account?',
+      'This permanently deletes your account and data. An OTP will be sent to your phone to confirm.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Send OTP',
+          style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              await sendOtp(user.phone, 'DELETE_ACCOUNT');
+              navigation.navigate('OtpVerification', { phone: user.phone, purpose: 'DELETE_ACCOUNT' });
+            } catch (error: any) {
+              Alert.alert('Could not send OTP', error?.message ?? 'Please try again.');
+            } finally {
+              setDeleting(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={[styles.center, { backgroundColor: COLORS.bg }]}>
@@ -180,13 +214,26 @@ const ProfileScreen = () => {
         <TouchableOpacity
           style={styles.logoutButton}
           onPress={handleLogout}
-          disabled={loggingOut}
+          disabled={loggingOut || deleting}
           activeOpacity={0.85}
         >
           {loggingOut ? (
             <ActivityIndicator size="small" color="#DC2626" />
           ) : (
             <Text style={styles.logoutButtonText}>Log Out</Text>
+          )}
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.deleteButton}
+          onPress={handleDeleteAccount}
+          disabled={loggingOut || deleting}
+          activeOpacity={0.85}
+        >
+          {deleting ? (
+            <ActivityIndicator size="small" color="#DC2626" />
+          ) : (
+            <Text style={styles.deleteButtonText}>Delete account</Text>
           )}
         </TouchableOpacity>
       </ScrollView>
@@ -367,6 +414,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   logoutButtonText: { color: '#DC2626', fontWeight: '700', fontSize: 15 },
+  deleteButton: {
+    marginTop: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  deleteButtonText: { color: '#DC2626', fontWeight: '600', fontSize: 14, textDecorationLine: 'underline' },
 
   // --- Edit modal ---
   modalOverlay: {

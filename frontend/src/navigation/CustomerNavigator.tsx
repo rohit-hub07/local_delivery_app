@@ -8,6 +8,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import HomeScreen from "../screens/customer/HomeScreen";
 import RequestsScreen from "../screens/customer/RequestsScreen";
 import ProfileScreen from "../screens/customer/ProfileScreen";
+import OtpVerificationScreen from '../screens/auth/OtpVerificationScreen';
 import { VendorScreen } from '../screens/customer/VendorScreen';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import MySubscriptionsScreen from '../screens/customer/MySubscriptionsScreen';
@@ -32,6 +33,15 @@ function VendorsStack() {
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="VendorScreen" component={VendorScreen} />
       <Stack.Screen name="ProductScreen" component={ProductScreen} />
+    </Stack.Navigator>
+  )
+}
+
+function ProfileStack() {
+  return (
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="ProfileMain" component={ProfileScreen} />
+      <Stack.Screen name="OtpVerification" component={OtpVerificationScreen} />
     </Stack.Navigator>
   )
 }
@@ -103,7 +113,7 @@ export default function CustomerTabNavigator() {
         }}
       />
       <Tab.Screen name="Subscriptions" component={SubscriptionsStack} />
-      <Tab.Screen name="Profile" component={ProfileScreen} />
+      <Tab.Screen name="Profile" component={ProfileStack} />
     </Tab.Navigator>
   );
 }
