@@ -13,6 +13,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
@@ -332,6 +333,16 @@ const ProfileScreen = () => {
           )}
         </TouchableOpacity>
 
+        <TouchableOpacity
+          style={styles.privacyLink}
+          onPress={() => Linking.openURL(`${(process.env.EXPO_PUBLIC_BACKEND_URL ?? "").trim()}/privacy-policy`)}
+          activeOpacity={0.7}
+          accessibilityRole="link"
+          accessibilityLabel="Privacy policy"
+        >
+          <Text style={styles.privacyText}>Privacy Policy</Text>
+        </TouchableOpacity>
+
       </ScrollView>
 
       {/* Edit profile modal */}
@@ -637,6 +648,13 @@ const styles = StyleSheet.create({
   deleteAccountText: {
     color: COLORS.danger,
     fontSize: 14,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  privacyLink: { marginTop: 10, alignSelf: 'center', paddingVertical: 8 },
+  privacyText: {
+    color: COLORS.textTertiary,
+    fontSize: 13,
     fontWeight: '600',
     textDecorationLine: 'underline',
   },

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, ScrollView, RefreshControl, Modal, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Alert, ScrollView, RefreshControl, Modal, TextInput, KeyboardAvoidingView, Platform, Linking } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useAuthStore } from '../../context/vendorContext/AuthContext';
@@ -236,6 +236,14 @@ const ProfileScreen = () => {
             <Text style={styles.deleteButtonText}>Delete account</Text>
           )}
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.privacyLink}
+          onPress={() => Linking.openURL(`${(process.env.EXPO_PUBLIC_BACKEND_URL ?? "").trim()}/privacy-policy`)}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.privacyText}>Privacy Policy</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       {/* Edit profile modal */}
@@ -421,6 +429,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   deleteButtonText: { color: '#DC2626', fontWeight: '600', fontSize: 14, textDecorationLine: 'underline' },
+  privacyLink: { marginTop: 18, alignSelf: 'center', paddingVertical: 8 },
+  privacyText: { color: '#6B7280', fontWeight: '600', fontSize: 13, textDecorationLine: 'underline' },
 
   // --- Edit modal ---
   modalOverlay: {
