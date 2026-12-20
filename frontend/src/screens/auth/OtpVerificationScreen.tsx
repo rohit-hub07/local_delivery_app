@@ -14,10 +14,9 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
 import { useAuthStore, type OtpPurpose } from "../../context/vendorContext/AuthContext";
 
-// The OTP screen is reused for both login and signup. The calling screen
-// passes the phone, purpose (LOGIN or SIGNUP), and an onVerified callback via
-// route params. After the user enters the correct OTP this screen calls
-// onVerified back, and the original screen completes the auth flow.
+// Reused for login, signup, and account deletion. The calling screen passes
+// phone + purpose (and signupData for signup). After OTP verification this
+// screen completes the matching auth flow.
 interface OtpRouteParams {
   phone: string;
   purpose: OtpPurpose;
@@ -35,7 +34,7 @@ const RESEND_COOLDOWN_SECONDS = 30;
 
 export default function OtpVerificationScreen({ route, navigation }: any) {
   const { phone, purpose, signupData } = route.params as OtpRouteParams;
-  const { verifyOtp, resendOtp, login, signup } = useAuthStore();
+  const { verifyOtp, resendOtp, login, signup, deleteAccount } = useAuthStore();
 
   // Each digit gets its own controlled input backed by a single hidden TextInput
   const [code, setCode] = useState("");
@@ -76,7 +75,7 @@ export default function OtpVerificationScreen({ route, navigation }: any) {
 
       // After OTP is verified, complete the auth flow
       if (purpose === "LOGIN") {
-        const res = await login({ phone });
+        await login({ phone });
         Toast.show({
           type: "success",
           text1: "Welcome! You're logged in",
@@ -84,16 +83,24 @@ export default function OtpVerificationScreen({ route, navigation }: any) {
           visibilityTime: 2200,
         });
       } else if (purpose === "SIGNUP" && signupData) {
-        const res = await signup(signupData);
+        await signup(signupData);
         Toast.show({
           type: "success",
           text1: "Account Created!",
           position: "top",
           visibilityTime: 2200,
         });
+      } else if (purpose === "DELETE_ACCOUNT") {
+        await deleteAccount();
+        Toast.show({
+          type: "success",
+          text1: "Account deleted",
+          position: "top",
+          visibilityTime: 2200,
+        });
       }
       // Navigation happens automatically via the RootNavigator (user state
-      // becomes non-null → switches from AuthNavigator to the app).
+      // becomes non-null/null switches navigator).
     } catch (error: any) {
       Toast.show({
         type: "error",
@@ -105,7 +112,7 @@ export default function OtpVerificationScreen({ route, navigation }: any) {
     } finally {
       setVerifying(false);
     }
-  }, [code, phone, purpose, signupData, verifyOtp, login, signup]);
+  }, [code, phone, purpose, signupData, verifyOtp, login, signup, deleteAccount]);
 
   const handleResend = useCallback(async () => {
     setResending(true);
@@ -231,7 +238,9 @@ export default function OtpVerificationScreen({ route, navigation }: any) {
           disabled={verifying}
           activeOpacity={0.7}
         >
-          <Text style={styles.backText}>← Change phone number</Text>
+          <Text style={styles.backText}>
+            {purpose === "DELETE_ACCOUNT" ? "Cancel" : "← Change phone number"}
+          </Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>

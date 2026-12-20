@@ -85,7 +85,7 @@ export const SubscriptionStatusSchema = z.enum(['ACTIVE','STOPPED']);
 
 export type SubscriptionStatusType = `${z.infer<typeof SubscriptionStatusSchema>}`
 
-export const OtpPurposeSchema = z.enum(['SIGNUP','LOGIN','CHANGE_PHONE']);
+export const OtpPurposeSchema = z.enum(['SIGNUP','LOGIN','CHANGE_PHONE','DELETE_ACCOUNT']);
 
 export type OtpPurposeType = `${z.infer<typeof OtpPurposeSchema>}`
 

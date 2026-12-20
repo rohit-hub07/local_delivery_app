@@ -11,6 +11,7 @@ import {
   Platform,
   ScrollView,
   StatusBar,
+  Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
@@ -188,6 +189,14 @@ export default function LoginScreen({ navigation }: any) {
                 </Text>
               </View>
             </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.privacyLink}
+              onPress={() => Linking.openURL(`${(process.env.EXPO_PUBLIC_BACKEND_URL ?? "").trim()}/privacy-policy`)}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.privacyText, { fontSize: rf(13) }]}>Privacy Policy</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -305,5 +314,15 @@ const styles = StyleSheet.create({
   linkHighlight: {
     color: COLORS.primary,
     fontWeight: "800",
+  },
+  privacyLink: {
+    marginTop: 8,
+    alignSelf: "center",
+    paddingVertical: 8,
+  },
+  privacyText: {
+    color: COLORS.inkMuted,
+    fontWeight: "600",
+    textDecorationLine: "underline",
   },
 });

@@ -1,5 +1,5 @@
 import express from "express"
-import { currentUserController, loginController, logoutController, signupController, updateProfileController } from "../controllers/user.controllers.js";
+import { currentUserController, deleteAccount, loginController, logoutController, signupController, updateProfileController } from "../controllers/user.controllers.js";
 import { isAuthenticated } from "../middlewares/isAuthenticated.js";
 
 const userRouter = express.Router();
@@ -14,5 +14,7 @@ userRouter.get("/me",isAuthenticated,currentUserController)
 
 // user edits their own name / address (phone stays locked as the login identity)
 userRouter.patch("/update-profile", isAuthenticated, updateProfileController)
+
+userRouter.delete("/delete-account", isAuthenticated, deleteAccount)
 
 export default userRouter;

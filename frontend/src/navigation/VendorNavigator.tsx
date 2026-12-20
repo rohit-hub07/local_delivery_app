@@ -7,6 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import HomeScreen from "../screens/vendor/HomeScreen";
 import CustomerScreen from "../screens/vendor/CustomersScreen";
 import ProfileScreen from "../screens/vendor/ProfileScreen";
+import OtpVerificationScreen from '../screens/auth/OtpVerificationScreen';
 import RequestsScreen from "../screens/vendor/RequestsScreen";
 import {MyProductsScreen} from '../screens/vendor/MyProductsScreen';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -35,6 +36,7 @@ function ProfileStack() {
       <Stack.Screen name="TotalRevenue" component={TotalRevenueScreen} />
       <Stack.Screen name="CustomerSubscriptions" component={CustomerSubscriptionsScreen} />
       <Stack.Screen name="VendorSubscriptionCalendar" component={VendorSubscriptionCalendarScreen} />
+      <Stack.Screen name="OtpVerification" component={OtpVerificationScreen} />
     </Stack.Navigator>
   )
 }
