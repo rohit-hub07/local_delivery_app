@@ -152,6 +152,9 @@ export const loginController = async (req: Request, res: Response) => {
 
     const { phone } = validateBody.data;
     const reviewer = reviewRole(phone);
+    if (reviewer === "VENDOR" && !reviewShopId) {
+      return res.status(503).json({ success: false, message: "Review shop unavailable." });
+    }
     const reviewCode = reviewerCode(phone, "LOGIN");
     const verifiedOtp = await db.otpVerification.findFirst({
       where: {
@@ -186,7 +189,7 @@ export const loginController = async (req: Request, res: Response) => {
           phone,
           role: reviewer,
           address: "Test Address, India",
-          ...(reviewer === "VENDOR" ? {
+          ...(reviewer === "VENDOR" && reviewShopId ? {
             vendor: { create: {
               id: reviewShopId,
               businessName: "OAaGaya Review Shop",

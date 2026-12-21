@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+const customerPhone = "7000000002";
+const customerCode = "074826";
+process.env.PLAY_CUSTOMER_REVIEW_PHONE = customerPhone;
+process.env.PLAY_CUSTOMER_REVIEW_OTP = customerCode;
+process.env.PLAY_VENDOR_REVIEW_PHONE = "";
 process.env.DATABASE_URL = "postgresql://localhost:1/unused";
 process.env.CLOUDINARY_CLOUD_NAME = "test-cloud";
 process.env.CLOUDINARY_API_KEY = "test";
@@ -31,7 +36,7 @@ for (const [scenario, status] of [
 ]) {
   test(scenario, async (t) => {
     const hasImage = ["vendor", "missing image", "provider error"].includes(scenario);
-    const phone = scenario === "reviewer" ? "9999999999" : "7000000001";
+    const phone = scenario === "reviewer" ? customerPhone : "7000000001";
     const user = { id: "user", phone, vendor: hasImage ? { image: url } : null };
     const calls = [];
     t.mock.method(db.user, "findUnique", async () => user);
@@ -77,9 +82,10 @@ test("reviewer verification requires an issued, unexpired OTP", async (t) => {
   t.mock.method(db.otpVerification, "create", async ({data}) => { row = data; });
   t.mock.method(db.otpVerification, "findFirst", async () => row);
   t.mock.method(db.otpVerification, "update", async () => { row.isVerified = true; });
-  await assert.rejects(verifyOtp("9999999999", "123456", "LOGIN"), /Invalid OTP/);
-  await sendOtp("9999999999", "LOGIN");
+  await assert.rejects(verifyOtp(customerPhone, customerCode, "LOGIN"), /Invalid OTP/);
+  await sendOtp(customerPhone, "LOGIN");
+  assert.equal(row.code, customerCode);
   assert.ok(row.expiresAt > new Date());
-  await verifyOtp("9999999999", row.code, "LOGIN");
+  await verifyOtp(customerPhone, row.code, "LOGIN");
   assert.equal(row.isVerified, true);
 });

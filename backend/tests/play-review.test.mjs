@@ -2,8 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
+const customerPhone = "7000000002";
+const customerCode = "074826";
+process.env.PLAY_CUSTOMER_REVIEW_PHONE = customerPhone;
+process.env.PLAY_CUSTOMER_REVIEW_OTP = customerCode;
 process.env.DATABASE_URL = "postgresql://localhost:1/unused";
 process.env.JWT_SECRET = randomUUID();
+process.env.PLAY_VENDOR_REVIEW_SHOP_ID = randomUUID();
 const db = globalThis.prisma = { user: {}, otpVerification: {} };
 const { loginController } = await import("../src/controllers/user.controllers.ts");
 const { sendOtp, verifyOtp } = await import("../src/services/fast2sms.service.ts");
@@ -40,7 +45,7 @@ test("first verified login creates a dedicated vendor and repeat login reuses it
   db.otpVerification.delete = async () => { otp = null; };
   for (let i = 0; i < 2; i++) {
     await sendOtp(phone, "LOGIN");
-    await assert.rejects(verifyOtp(phone, "123456", "LOGIN"), /Invalid OTP/);
+    await assert.rejects(verifyOtp(phone, customerCode, "LOGIN"), /Invalid OTP/);
     const before = response();
     await loginController({body:{phone}}, before);
     assert.equal(before.code, 403);
@@ -50,7 +55,7 @@ test("first verified login creates a dedicated vendor and repeat login reuses it
     assert.equal(res.code, 200);
     assert.equal(res.cookieName, "token");
     assert.equal(res.body.user.role, "VENDOR");
-    assert.equal(user.vendor.id, reviewShopId);
+    assert.equal(user.vendor.id, process.env.PLAY_VENDOR_REVIEW_SHOP_ID);
     assert.equal(user.vendor.businessPhone, phone);
     assert.equal(otp, null);
   }
@@ -70,11 +75,11 @@ test("existing ordinary accounts cannot receive reviewer codes or sessions", asy
 });
 
 test("customer/vendor review links stay separate from real customer links", () => {
-  assert.equal(canLinkCustomer(reviewShopId, "9999999999"), true);
+  assert.equal(canLinkCustomer(reviewShopId, customerPhone), true);
   assert.equal(canLinkCustomer(reviewShopId, "7000000001"), false);
-  assert.equal(canLinkCustomer("ordinary-shop", "9999999999"), false);
+  assert.equal(canLinkCustomer("ordinary-shop", customerPhone), false);
   assert.equal(canLinkCustomer("ordinary-shop", "7000000001"), true);
-  assert.equal(reviewRole("9999999999"), "CUSTOMER");
+  assert.equal(reviewRole(customerPhone), "CUSTOMER");
   assert.equal(reviewRole("7000000001"), null);
   assert.throws(() => reviewerCode(phone, "SIGNUP"), /Reserved/);
   assert.equal(reviewerCode(phone, "DELETE_ACCOUNT"), code);
