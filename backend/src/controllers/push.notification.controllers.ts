@@ -20,8 +20,6 @@ export const savePushTokenController = async (req: Request, res: Response) => {
       });
     }
     const { platform, token } = validateBody.data;
-    console.log("------------------------------")
-    console.log("body data inside of savePushTokencontroller: ", validateBody.data)
     if (!req.user) {
       return res.status(404).json({
         message: "Please Login!",
@@ -69,8 +67,6 @@ export const deletePushNotificationToken = async (req: Request, res: Response) =
     const userId = req.user.id
     const { token } = req.body;
 
-    console.log("------------------------------")
-    console.log("body data inside of delete push token: ",req.body)
 
     if (!token) {
       return res.status(404).json({
@@ -92,7 +88,6 @@ export const deletePushNotificationToken = async (req: Request, res: Response) =
         success: false
       })
     }
-    console.log("push token after delete: ",token)
 
     return res.status(200).json({
       message: "Push token deleted successfully",

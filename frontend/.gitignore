@@ -40,3 +40,5 @@ yarn-error.*
 /ios
 /android
 google-services.json
+# Private Google Play upload credentials
+/play-signing/

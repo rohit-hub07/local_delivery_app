@@ -151,7 +151,7 @@ export default function OtpVerificationScreen({ route, navigation }: any) {
           <Text style={styles.iconText}>🔐</Text>
         </View>
 
-        <Text style={styles.title}>Verify Your Number</Text>
+        <Text style={styles.title}>{purpose === "DELETE_ACCOUNT" ? "Confirm account deletion" : "Verify Your Number"}</Text>
         <Text style={styles.subtitle}>
           We've sent a 6-digit code to{"\n"}
           <Text style={styles.phoneHighlight}>+91 {phone}</Text>
@@ -209,7 +209,7 @@ export default function OtpVerificationScreen({ route, navigation }: any) {
           {verifying ? (
             <ActivityIndicator size="small" color="#fff" />
           ) : (
-            <Text style={styles.verifyButtonText}>Verify & Continue</Text>
+            <Text style={styles.verifyButtonText}>{purpose === "DELETE_ACCOUNT" ? "Permanently delete account" : "Verify & Continue"}</Text>
           )}
         </TouchableOpacity>
 
