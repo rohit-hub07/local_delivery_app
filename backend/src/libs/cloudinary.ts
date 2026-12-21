@@ -57,3 +57,20 @@ export const uploadToCloudinary = (
   });
 
 export default cloudinary;
+
+// Accept only the untransformed secure_url returned by our vendor upload.
+export async function deleteVendorImage(image: string): Promise<void> {
+  const url = new URL(image);
+  const match = /^\/([^/]+)\/image\/upload\/(?:v\d+\/)?(vendor_profiles\/[\w-]+)\.[a-z0-9]+$/i.exec(url.pathname);
+  if (url.origin !== "https://res.cloudinary.com" || !match || match[1] !== CLOUDINARY_CLOUD_NAME) {
+    throw new Error("Unexpected vendor image URL");
+  }
+  const result = await cloudinary.uploader.destroy(match[2], {
+    resource_type: "image",
+    invalidate: true,
+  });
+  // A retry after a database rollback may encounter an already removed image.
+  if (result.result !== "ok" && result.result !== "not found") {
+    throw new Error("Vendor image deletion failed");
+  }
+}

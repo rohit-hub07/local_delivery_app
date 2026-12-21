@@ -16,8 +16,15 @@
         "foregroundImage": "./assets/oAaGaya-launcher-safe.png"
       },
       "predictiveBackGestureEnabled": false,
-      "cleartextTrafficPermitted": true,
-      "package": "com.vengeace.customermanagement"
+      "versionCode": 2,
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
+      "package": "com.oaagya.app"
     },
     "web": {
       "favicon": "./assets/oAaGaya-launcher-safe.png"

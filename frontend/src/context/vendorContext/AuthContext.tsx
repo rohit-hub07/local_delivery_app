@@ -166,7 +166,7 @@ export const useAuthStore = create<AuthState>()(
 
       deleteAccount: async () => {
         try {
-          await unregisterPushToken().catch(() => {});
+          // Account deletion cascades to push tokens. Keep notifications intact on failure.
           const res = await axiosInstance.delete("/auth/delete-account");
           if (res.data?.success) {
             useVendorContextStore.getState().resetVendorProfile();
@@ -185,7 +185,6 @@ export const useAuthStore = create<AuthState>()(
       sendOtp: async (phone: string, purpose: OtpPurpose) => {
         try {
           console.log("-------------------------")
-          console.log("Phone: ", phone, "purpose: ",purpose);
           // Send OTP is an unauthenticated gateway endpoint
           const res = await axiosInstance.post("/otp/send", { phone, purpose });
           return res.data;
