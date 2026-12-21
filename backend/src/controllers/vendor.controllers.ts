@@ -2,7 +2,7 @@ import { Request, Response } from "express"
 import { z } from "zod"
 import { VendorSchema } from "../generated/zod/index.js"
 import { db } from "../libs/db.js";
-import { uploadToCloudinary } from "../libs/cloudinary.js";
+import { deleteVendorImage, uploadToCloudinary } from "../libs/cloudinary.js";
 
 
 
@@ -172,11 +172,20 @@ export const uploadVendorImage = async (req: Request, res: Response) => {
 
     const { secureUrl } = await uploadToCloudinary(req.file.buffer, "vendor_profiles")
 
-    const updatedProfile = await db.vendor.update({
-      where: { id: vendor.id },
-      data: { image: secureUrl },
-      include: { user: true },
-    })
+    // Remove the previous asset while its URL is still available for retries.
+    // Only replace the row if the previous image is still current.
+    let updatedProfile;
+    try {
+      if (vendor.image) await deleteVendorImage(vendor.image);
+      updatedProfile = await db.vendor.update({
+        where: { id: vendor.id, image: vendor.image },
+        data: { image: secureUrl },
+        include: { user: true },
+      });
+    } catch (error) {
+      await deleteVendorImage(secureUrl);
+      throw error;
+    }
 
     return res.status(200).json({
       message: "Profile image updated successfully!",

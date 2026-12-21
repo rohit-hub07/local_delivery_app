@@ -1,3 +1,5 @@
+import { reviewerCode, reviewRole, reviewShopId } from "../services/play-review.service.js";
+import { deleteVendorImage } from "../libs/cloudinary.js";
 import { Request, Response } from "express"
 import { z } from "zod"
 // import { UserSchema } from "../generated/zod/index.js";
@@ -33,6 +35,9 @@ export const signupController = async (req: Request, res: Response) => {
 
 
     const { name, phone, role, address } = validateBody.data;
+    if (reviewRole(phone)) {
+      return res.status(409).json({ success: false, message: "Use login for this account." });
+    }
 
     // console.log("Before check the users:")
 
@@ -46,6 +51,7 @@ export const signupController = async (req: Request, res: Response) => {
         phone,
         purpose: "SIGNUP",
         isVerified: true,
+        expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -136,7 +142,6 @@ export const loginController = async (req: Request, res: Response) => {
     })
 
     const validateBody = login.safeParse(req.body)
-    console.log("validatebody: ", validateBody)
     if (!validateBody.success) {
       return res.status(400).json({
         success: false,
@@ -146,17 +151,15 @@ export const loginController = async (req: Request, res: Response) => {
     }
 
     const { phone } = validateBody.data;
-
-    // -----------------------------------------------------------------------
-    // OTP VERIFICATION GUARD (LOGIN)
-    // -----------------------------------------------------------------------
-    // In demo mode we might want a backdoor for testing, but in production
-    // they MUST have a verified OTP to log in.
+    const reviewer = reviewRole(phone);
+    const reviewCode = reviewerCode(phone, "LOGIN");
     const verifiedOtp = await db.otpVerification.findFirst({
       where: {
         phone,
         purpose: "LOGIN",
+        ...(reviewCode ? { code: reviewCode } : {}),
         isVerified: true,
+        expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -168,16 +171,30 @@ export const loginController = async (req: Request, res: Response) => {
       });
     }
 
-    let user = await db.user.findUnique({ where: { phone } })
-
-    if (!user && phone === "9999999999") {
+    const include = { vendor: { select: { id: true } } };
+    let user = await db.user.findUnique({ where: { phone }, include });
+    const isReviewShop = user?.vendor?.id === reviewShopId;
+    if (user && ((reviewer && user.role !== reviewer) ||
+        isReviewShop !== (reviewer === "VENDOR"))) {
+      return res.status(403).json({ success: false, message: "Review account unavailable." });
+    }
+    if (!user && reviewer) {
+      // Nested creation is atomic. Never upsert over an unrelated account.
       user = await db.user.create({
         data: {
-          name: "Google Reviewer",
-          phone: "9999999999",
-          role: "CUSTOMER",
+          name: reviewer === "VENDOR" ? "Google Vendor Reviewer" : "Google Reviewer",
+          phone,
+          role: reviewer,
           address: "Test Address, India",
+          ...(reviewer === "VENDOR" ? {
+            vendor: { create: {
+              id: reviewShopId,
+              businessName: "OAaGaya Review Shop",
+              businessPhone: phone,
+            } },
+          } : {}),
         },
+        include,
       });
     }
 
@@ -343,16 +360,9 @@ export const deleteAccount = async (req: Request, res: Response) => {
       });
     }
 
-    if (user.phone === "9999999999") {
-      return res.status(403).json({
-        message: "This account cannot be deleted",
-        success: false,
-      });
-    }
-
     const existingUser = await db.user.findUnique({
       where: { id: user.id },
-      select: { id: true, phone: true },
+      select: { id: true, phone: true, vendor: { select: { image: true } } },
     });
 
     if (!existingUser) {
@@ -367,6 +377,7 @@ export const deleteAccount = async (req: Request, res: Response) => {
         phone: existingUser.phone,
         purpose: "DELETE_ACCOUNT",
         isVerified: true,
+        expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -378,10 +389,23 @@ export const deleteAccount = async (req: Request, res: Response) => {
       });
     }
 
-    await db.$transaction([
-      db.otpVerification.deleteMany({ where: { phone: existingUser.phone } }),
-      db.user.delete({ where: { id: existingUser.id } }),
-    ]);
+    // Keep the database reference for retries if Cloudinary is unavailable.
+    const image = existingUser.vendor?.image;
+    if (image) await deleteVendorImage(image);
+
+    await db.$transaction(async (tx) => {
+      await tx.otpVerification.delete({
+        where: { id: verifiedOtp.id, isVerified: true, expiresAt: { gt: new Date() } },
+      });
+      await tx.otpVerification.deleteMany({ where: { phone: existingUser.phone } });
+      // Do not orphan a replacement image uploaded during deletion.
+      await tx.user.delete({
+        where: {
+          id: existingUser.id,
+          vendor: existingUser.vendor ? { is: { image } } : { is: null },
+        },
+      });
+    });
 
     res.clearCookie("token", {
       httpOnly: true,
@@ -396,7 +420,7 @@ export const deleteAccount = async (req: Request, res: Response) => {
       success: true,
     });
   } catch (error: any) {
-    console.log("Error while deleting account: ", error.message);
+    console.error("Account deletion failed");
     return res.status(500).json({
       message: "Internal server error",
       success: false,

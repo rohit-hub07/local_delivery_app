@@ -113,7 +113,7 @@ app.get("/privacy-policy", (req: Request, res: Response) => {
 
     <h3>B. Device Permissions &amp; Technical Information</h3>
     <ul>
-      <li><strong>Photos &amp; Camera:</strong> Accessed only with your explicit permission when vendors upload a profile or shop image.</li>
+      <li><strong>Photos:</strong> Vendors can select a profile or shop image using the system photo picker. Only the selected image is uploaded.</li>
       <li><strong>Push Notification Token:</strong> We collect an Expo / Firebase Cloud Messaging (FCM) device push token to send transactional delivery and order notifications.</li>
       <li><strong>Device Diagnostics:</strong> Basic device type, operating system version, and crash data to ensure application reliability.</li>
     </ul>
@@ -141,12 +141,12 @@ app.get("/privacy-policy", (req: Request, res: Response) => {
     <h2>4. Data Retention and Security</h2>
     <p>We implement industry-standard encryption (HTTPS/TLS in transit) and tokenized authentication (JWT) to safeguard your data. We retain personal information for as long as your account remains active or as needed to maintain your subscription records.</p>
 
-    <h2>5. Account &amp; Data Deletion (User Rights)</h2>
+    <h2 id="delete-account">5. Account &amp; Data Deletion (User Rights)</h2>
     <p>You have full control over your information:</p>
     <ul>
       <li>You can update your name and address directly from the Profile section of the app.</li>
-      <li><strong>Data Deletion Request:</strong> You can request permanent deletion of your account and all associated personal data by emailing <strong>contactus.helpinghandstech@zohomail.in
-</strong> with your registered phone number. Your data will be deleted within 30 days.</li>
+      <li><strong>In the app:</strong> Open Profile, choose Delete account, request a verification code and confirm with Permanently delete account. This removes the account, linked subscriptions and requests, notification tokens, and any vendor profile, current shop image and products.</li>
+      <li><strong>Without the app:</strong> You can request permanent deletion of your account and all associated personal data by emailing <a href="mailto:contactus.helpinghandstech@zohomail.in">contactus.helpinghandstech@zohomail.in</a> with your registered phone number. Your data will be deleted within 30 days.</li>
     </ul>
 
     <h2>6. Children's Privacy</h2>

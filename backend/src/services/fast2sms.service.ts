@@ -1,3 +1,5 @@
+import { reviewerCode, reviewRole, reviewShopId } from "./play-review.service.js";
+import { randomInt } from "node:crypto";
 import { db } from "../libs/db.js";
 import type { OtpPurpose } from "@prisma/client";
 
@@ -14,12 +16,7 @@ import type { OtpPurpose } from "@prisma/client";
 
 /** Generate a cryptographically random 6-digit string. */
 function generateOtpCode(): string {
-  const min = 100_000;
-  const max = 999_999;
-  // Math.random is fine for non-security-critical OTPs sent over a secure
-  // external SMS channel. Swap with crypto.randomInt(min, max + 1) if you
-  // want stronger entropy.
-  return String(Math.floor(Math.random() * (max - min + 1)) + min);
+  return String(randomInt(100000, 1000000));
 }
 
 /** Expiry timestamp = now + OTP_EXPIRY_MINUTES (default 10). */
@@ -44,9 +41,10 @@ async function callFast2Sms(phone: string, code: string): Promise<any> {
   const apiKey = process.env.FAST2SMS_API_KEY;
 
   if (!apiKey) {
-    console.log(
-      `[Fast2SMS DEMO] OTP for ${phone}: ${code}  (set FAST2SMS_API_KEY to send real SMS)`
-    );
+    if (process.env.NODE_ENV !== "development" || process.env.ALLOW_DEMO_OTP !== "true") {
+      throw new Error("SMS provider not configured");
+    }
+    console.log("Local development OTP:", code);
     return { return: true, status_code: 200, message: ["SMS sent successfully (demo)"] };
   }
 
@@ -98,17 +96,26 @@ export async function sendOtp(
   phone: string,
   purpose: OtpPurpose
 ): Promise<void> {
-  // Google Play Console test account bypass — does not burn SMS credits and works globally
-  if (phone === "9999999999") {
+  const reviewCode = reviewerCode(phone, purpose);
+  if (reviewCode) {
+    // Never replace the OTP for a real account that happens to use this number.
+    if (reviewRole(phone) === "VENDOR") {
+      const existing = await db.user.findUnique({
+        where: { phone }, select: { role: true, vendor: { select: { id: true } } },
+      });
+      if (existing && (existing.role !== "VENDOR" || existing.vendor?.id !== reviewShopId)) {
+        throw new Error("Reviewer phone is already in use");
+      }
+    }
     await db.otpVerification.deleteMany({
-      where: { phone, purpose },
+      where: { phone },
     });
     await db.otpVerification.create({
       data: {
         phone,
-        code: "123456",
+        code: reviewCode,
         purpose,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours
+        expiresAt: buildExpiresAt(),
       },
     });
     return;
@@ -116,12 +123,10 @@ export async function sendOtp(
   // Clean up any old unverified OTPs for this phone + purpose before creating
   // a fresh one, so old codes can't be replayed.
   await db.otpVerification.deleteMany({
-    where: { phone, purpose, isVerified: false },
+    where: { phone, purpose, ...(purpose === "DELETE_ACCOUNT" ? {} : { isVerified: false }) },
   });
 
   const code = generateOtpCode();
-  // console.log("code-------------------------")
-  // console.log("code:- ", code)
   const expiresAt = buildExpiresAt();
 
   // Persist the OTP BEFORE calling Fast2SMS. If the SMS fails the row is left
@@ -146,20 +151,8 @@ export async function verifyOtp(
   code: string,
   purpose: OtpPurpose
 ): Promise<void> {
-  // Google Play Console test account bypass
-  if (phone === "9999999999" && code === "123456") {
-    await db.otpVerification.deleteMany({ where: { phone, purpose } });
-    await db.otpVerification.create({
-      data: {
-        phone,
-        code: "123456",
-        purpose,
-        isVerified: true,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      },
-    });
-    return;
-  }
+  const expected = reviewerCode(phone, purpose);
+  if (expected && expected !== code) throw new Error("Invalid OTP. Please check the code and try again.");
   const record = await db.otpVerification.findFirst({
     where: { phone, code, purpose, isVerified: false },
     orderBy: { createdAt: "desc" },
