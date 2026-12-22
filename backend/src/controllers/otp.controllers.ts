@@ -1,7 +1,9 @@
+import { reviewRole } from "../services/play-review.service.js";
 import { Request, Response } from "express";
 import { z } from "zod";
-import { sendOtp, verifyOtp, resendOtp } from "../services/fast2sms.service.js";
+import { OtpAttemptError, OtpRateLimitError, sendOtp, verifyOtp, resendOtp } from "../services/fast2sms.service.js";
 import { db } from "../libs/db.js";
+import { ensureOtpSession, otpSessionHashFromRequest } from "../libs/otp-session.js";
 import type { OtpPurpose } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
@@ -31,7 +33,7 @@ const CodeSchema = z
 
 // Login OTPs must only be sent to phones that already have an account.
 async function userExists(phone: string): Promise<boolean> {
-  if (phone === "9999999999") return true;
+  if (reviewRole(phone)) return true;
   const user = await db.user.findUnique({
     where: { phone },
     select: { id: true },
@@ -58,8 +60,6 @@ export const sendOtpHandler = async (req: Request, res: Response) => {
     });
 
     const parsed = schema.safeParse(req.body);
-    console.log("[OTP /send] body received:", JSON.stringify(req.body));
-    console.log("[OTP /send] parse result:", parsed.success ? "OK" : JSON.stringify(parsed.error.flatten()));
     if (!parsed.success) {
       return res.status(400).json({
         success: false,
@@ -78,17 +78,24 @@ export const sendOtpHandler = async (req: Request, res: Response) => {
       });
     }
 
-    await sendOtp(phone, purpose as OtpPurpose);
+    const sessionId = ensureOtpSession(req, res);
+    await sendOtp(phone, purpose as OtpPurpose, sessionId);
 
     return res.status(200).json({
       success: true,
       message: `OTP sent to ${phone}. It is valid for ${process.env.OTP_EXPIRY_MINUTES || 10} minutes.`,
     });
   } catch (error: any) {
-    console.error("Error in sendOtpHandler:", error.message);
+    if (error instanceof OtpRateLimitError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    console.error("Error in sendOtpHandler");
     return res.status(500).json({
       success: false,
-      message: error.message ?? "Failed to send OTP. Please try again.",
+      message: "Failed to send OTP. Please try again.",
     });
   }
 };
@@ -111,8 +118,6 @@ export const verifyOtpHandler = async (req: Request, res: Response) => {
     });
 
     const parsed = schema.safeParse(req.body);
-    console.log("[OTP /verify] body received:", JSON.stringify(req.body));
-    console.log("[OTP /verify] parse result:", parsed.success ? "OK" : JSON.stringify(parsed.error.flatten()));
     if (!parsed.success) {
       return res.status(400).json({
         success: false,
@@ -122,8 +127,15 @@ export const verifyOtpHandler = async (req: Request, res: Response) => {
     }
 
     const { phone, code, purpose } = parsed.data;
+    const sessionId = otpSessionHashFromRequest(req);
+    if (!sessionId) {
+      return res.status(400).json({
+        success: false,
+        message: "OTP session expired. Please request a new OTP.",
+      });
+    }
 
-    await verifyOtp(phone, code, purpose as OtpPurpose);
+    await verifyOtp(phone, code, purpose as OtpPurpose, sessionId);
 
     return res.status(200).json({
       success: true,
@@ -132,9 +144,15 @@ export const verifyOtpHandler = async (req: Request, res: Response) => {
       purpose,
     });
   } catch (error: any) {
-    console.error("Error in verifyOtpHandler:", error.message);
+    console.error("Error in verifyOtpHandler");
     // Return 400 only for known user-facing OTP errors (invalid / expired).
     // Anything else (DB down, Prisma error, etc.) is a 500.
+    if (error instanceof OtpAttemptError) {
+      return res.status(429).json({
+        success: false,
+        message: error.message,
+      });
+    }
     const knownMessages = [
       "Invalid OTP",
       "Your OTP has expired",
@@ -142,7 +160,7 @@ export const verifyOtpHandler = async (req: Request, res: Response) => {
     const isUserError = knownMessages.some((m) => error.message?.startsWith(m));
     return res.status(isUserError ? 400 : 500).json({
       success: false,
-      message: error.message ?? "OTP verification failed.",
+      message: isUserError ? error.message : "OTP verification failed.",
     });
   }
 };
@@ -181,17 +199,24 @@ export const resendOtpHandler = async (req: Request, res: Response) => {
       });
     }
 
-    await resendOtp(phone, purpose as OtpPurpose);
+    const sessionId = ensureOtpSession(req, res);
+    await resendOtp(phone, purpose as OtpPurpose, sessionId);
 
     return res.status(200).json({
       success: true,
       message: `A new OTP has been sent to ${phone}. It is valid for ${process.env.OTP_EXPIRY_MINUTES || 10} minutes.`,
     });
   } catch (error: any) {
-    console.error("Error in resendOtpHandler:", error.message);
+    if (error instanceof OtpRateLimitError) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+      });
+    }
+    console.error("Error in resendOtpHandler");
     return res.status(500).json({
       success: false,
-      message: error.message ?? "Failed to resend OTP. Please try again.",
+      message: "Failed to resend OTP. Please try again.",
     });
   }
 };

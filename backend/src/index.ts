@@ -11,31 +11,12 @@ import requestRouter from "./routes/requests.routes.js";
 import cors from "cors"
 import { Server } from "socket.io"
 import http from "http"
+import jwt from "jsonwebtoken"
 import pushRouter from "./routes/push.notification.routes.js";
 import otpRouter from "./routes/otp.routes.js";
+import { db } from "./libs/db.js";
 
 dotenv.config();
-
-const app = express();
-const server = http.createServer(app)
-const io = new Server(server, { cors: { origin: "*" } })
-
-io.on('connection', (socket) => {
-  socket.on('join_room', (userId) => {
-    console.log("-------------------")
-    console.log(`User: ${userId} joined room`)
-    console.log("-------------------")
-    socket.join(String(userId))
-    
-  })
-})
-
-
-app.use((req, res, next) => {
-  req.io = io;
-  next();
-});
-
 
 // hard coded apis for develeopment will change this once the app is ready
 const allowedOrigins = [
@@ -43,6 +24,84 @@ const allowedOrigins = [
   'http://127.0.0.1:8081',
   'http://localhost:8081'
 ];
+
+const app = express();
+const server = http.createServer(app)
+const io = new Server(server, {
+  cors: {
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
+    credentials: true,
+  },
+})
+
+function parseCookies(header?: string): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!header) return cookies;
+  for (const part of header.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator === -1) continue;
+    const name = part.slice(0, separator).trim();
+    if (!name) continue;
+    cookies[name] = decodeURIComponent(part.slice(separator + 1).trim());
+  }
+  return cookies;
+}
+
+io.use(async (socket, next) => {
+  try {
+    const token = parseCookies(socket.handshake.headers.cookie).token;
+    if (!token) return next(new Error("Unauthorized"));
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as { id: string };
+    const user = await db.user.findUnique({
+      where: { id: decoded.id },
+      select: { id: true, role: true },
+    });
+    if (!user) return next(new Error("Unauthorized"));
+
+    socket.data.user = user;
+    return next();
+  } catch {
+    return next(new Error("Unauthorized"));
+  }
+})
+
+io.on('connection', (socket) => {
+  socket.on('join_room', async (requestedId, acknowledge) => {
+    try {
+      const user = socket.data.user as { id: string; role: string };
+      const room = String(requestedId);
+      let allowed = room === user.id;
+
+      if (!allowed && user.role === "VENDOR") {
+        const vendor = await db.vendor.findUnique({
+          where: { userId: user.id },
+          select: { id: true },
+        });
+        allowed = vendor?.id === room;
+      }
+
+      if (!allowed) {
+        if (typeof acknowledge === "function") {
+          acknowledge({ success: false, message: "Not authorized to join this room" });
+        }
+        return;
+      }
+
+      await socket.join(room);
+      if (typeof acknowledge === "function") acknowledge({ success: true });
+    } catch {
+      if (typeof acknowledge === "function") {
+        acknowledge({ success: false, message: "Could not join room" });
+      }
+    }
+  })
+})
+
+app.use((req, res, next) => {
+  req.io = io;
+  next();
+});
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
@@ -113,7 +172,7 @@ app.get("/privacy-policy", (req: Request, res: Response) => {
 
     <h3>B. Device Permissions &amp; Technical Information</h3>
     <ul>
-      <li><strong>Photos &amp; Camera:</strong> Accessed only with your explicit permission when vendors upload a profile or shop image.</li>
+      <li><strong>Photos:</strong> Vendors can select a profile or shop image using the system photo picker. Only the selected image is uploaded.</li>
       <li><strong>Push Notification Token:</strong> We collect an Expo / Firebase Cloud Messaging (FCM) device push token to send transactional delivery and order notifications.</li>
       <li><strong>Device Diagnostics:</strong> Basic device type, operating system version, and crash data to ensure application reliability.</li>
     </ul>
@@ -141,12 +200,12 @@ app.get("/privacy-policy", (req: Request, res: Response) => {
     <h2>4. Data Retention and Security</h2>
     <p>We implement industry-standard encryption (HTTPS/TLS in transit) and tokenized authentication (JWT) to safeguard your data. We retain personal information for as long as your account remains active or as needed to maintain your subscription records.</p>
 
-    <h2>5. Account &amp; Data Deletion (User Rights)</h2>
+    <h2 id="delete-account">5. Account &amp; Data Deletion (User Rights)</h2>
     <p>You have full control over your information:</p>
     <ul>
       <li>You can update your name and address directly from the Profile section of the app.</li>
-      <li><strong>Data Deletion Request:</strong> You can request permanent deletion of your account and all associated personal data by emailing <strong>contactus.helpinghandstech@zohomail.in
-</strong> with your registered phone number. Your data will be deleted within 30 days.</li>
+      <li><strong>In the app:</strong> Open Profile, choose Delete account, request a verification code and confirm with Permanently delete account. This removes the account, linked subscriptions and requests, notification tokens, and any vendor profile, current shop image and products.</li>
+      <li><strong>Without the app:</strong> You can request permanent deletion of your account and all associated personal data by emailing <a href="mailto:contactus.helpinghandstech@zohomail.in">contactus.helpinghandstech@zohomail.in</a> with your registered phone number. Your data will be deleted within 30 days.</li>
     </ul>
 
     <h2>6. Children's Privacy</h2>

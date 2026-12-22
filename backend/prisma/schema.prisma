@@ -283,11 +283,16 @@ model OtpVerification {
   purpose    OtpPurpose
   /// Becomes true once a subsequent user call provides the correct token.
   isVerified Boolean    @default(false)
+  /// Hash of the single-use OTP session cookie that requested this code.
+  sessionId      String
+  failedAttempts Int          @default(0)
+  lockedUntil    DateTime?
 
   expiresAt  DateTime
   createdAt  DateTime   @default(now())
   updatedAt  DateTime   @updatedAt
 
-  @@unique([phone, code])
+  @@unique([phone, code, sessionId])
   @@index([phone, code])
+  @@index([phone, purpose, sessionId])
 }

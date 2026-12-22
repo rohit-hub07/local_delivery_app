@@ -1,8 +1,11 @@
+import { reviewerCode, reviewRole, reviewShopId } from "../services/play-review.service.js";
+import { deleteVendorImage } from "../libs/cloudinary.js";
 import { Request, Response } from "express"
 import { z } from "zod"
 // import { UserSchema } from "../generated/zod/index.js";
 import { UserSchema } from "../generated/zod/index.js";
 import { db } from "../libs/db.js";
+import { clearOtpSessionCookie, otpSessionHashFromRequest } from "../libs/otp-session.js";
 import jwt from "jsonwebtoken"
 import dotenv from "dotenv"
 
@@ -33,6 +36,9 @@ export const signupController = async (req: Request, res: Response) => {
 
 
     const { name, phone, role, address } = validateBody.data;
+    if (reviewRole(phone)) {
+      return res.status(409).json({ success: false, message: "Use login for this account." });
+    }
 
     // console.log("Before check the users:")
 
@@ -40,15 +46,18 @@ export const signupController = async (req: Request, res: Response) => {
     // OTP VERIFICATION GUARD (SIGNUP)
     // -----------------------------------------------------------------------
     // Check if there is a verified OTP for this phone + purpose (SIGNUP)
-    // that hasn't been used (consumed) yet.
-    const verifiedOtp = await db.otpVerification.findFirst({
+    // that hasn't been used (consumed) yet, issued to this OTP session.
+    const sessionId = otpSessionHashFromRequest(req);
+    const verifiedOtp = sessionId ? await db.otpVerification.findFirst({
       where: {
         phone,
         purpose: "SIGNUP",
+        sessionId,
         isVerified: true,
+        expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
-    });
+    }) : null;
 
     if (!verifiedOtp) {
       return res.status(403).json({
@@ -85,6 +94,7 @@ export const signupController = async (req: Request, res: Response) => {
     // Consume the OTP so it can't be used again to register the same phone
     // (though the DB unique constraint on phone prevents this anyway).
     await db.otpVerification.delete({ where: { id: verifiedOtp.id } });
+    clearOtpSessionCookie(res);
 
     if (!newUser) {
       return res.status(500).json({
@@ -136,7 +146,6 @@ export const loginController = async (req: Request, res: Response) => {
     })
 
     const validateBody = login.safeParse(req.body)
-    console.log("validatebody: ", validateBody)
     if (!validateBody.success) {
       return res.status(400).json({
         success: false,
@@ -146,20 +155,23 @@ export const loginController = async (req: Request, res: Response) => {
     }
 
     const { phone } = validateBody.data;
-
-    // -----------------------------------------------------------------------
-    // OTP VERIFICATION GUARD (LOGIN)
-    // -----------------------------------------------------------------------
-    // In demo mode we might want a backdoor for testing, but in production
-    // they MUST have a verified OTP to log in.
-    const verifiedOtp = await db.otpVerification.findFirst({
+    const reviewer = reviewRole(phone);
+    if (reviewer === "VENDOR" && !reviewShopId) {
+      return res.status(503).json({ success: false, message: "Review shop unavailable." });
+    }
+    const reviewCode = reviewerCode(phone, "LOGIN");
+    const sessionId = otpSessionHashFromRequest(req);
+    const verifiedOtp = sessionId ? await db.otpVerification.findFirst({
       where: {
         phone,
         purpose: "LOGIN",
+        sessionId,
+        ...(reviewCode ? { code: reviewCode } : {}),
         isVerified: true,
+        expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
-    });
+    }) : null;
 
     if (!verifiedOtp) {
       return res.status(403).json({
@@ -168,16 +180,30 @@ export const loginController = async (req: Request, res: Response) => {
       });
     }
 
-    let user = await db.user.findUnique({ where: { phone } })
-
-    if (!user && phone === "9999999999") {
+    const include = { vendor: { select: { id: true } } };
+    let user = await db.user.findUnique({ where: { phone }, include });
+    const isReviewShop = user?.vendor?.id === reviewShopId;
+    if (user && ((reviewer && user.role !== reviewer) ||
+        isReviewShop !== (reviewer === "VENDOR"))) {
+      return res.status(403).json({ success: false, message: "Review account unavailable." });
+    }
+    if (!user && reviewer) {
+      // Nested creation is atomic. Never upsert over an unrelated account.
       user = await db.user.create({
         data: {
-          name: "Google Reviewer",
-          phone: "9999999999",
-          role: "CUSTOMER",
+          name: reviewer === "VENDOR" ? "Google Vendor Reviewer" : "Google Reviewer",
+          phone,
+          role: reviewer,
           address: "Test Address, India",
+          ...(reviewer === "VENDOR" && reviewShopId ? {
+            vendor: { create: {
+              id: reviewShopId,
+              businessName: "OAaGaya Review Shop",
+              businessPhone: phone,
+            } },
+          } : {}),
         },
+        include,
       });
     }
 
@@ -190,6 +216,7 @@ export const loginController = async (req: Request, res: Response) => {
 
     // OTP consumed on successful login
     await db.otpVerification.delete({ where: { id: verifiedOtp.id } });
+    clearOtpSessionCookie(res);
 
     const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET as string, { expiresIn: '60d' });
 
@@ -343,16 +370,9 @@ export const deleteAccount = async (req: Request, res: Response) => {
       });
     }
 
-    if (user.phone === "9999999999") {
-      return res.status(403).json({
-        message: "This account cannot be deleted",
-        success: false,
-      });
-    }
-
     const existingUser = await db.user.findUnique({
       where: { id: user.id },
-      select: { id: true, phone: true },
+      select: { id: true, phone: true, vendor: { select: { image: true } } },
     });
 
     if (!existingUser) {
@@ -362,14 +382,17 @@ export const deleteAccount = async (req: Request, res: Response) => {
       });
     }
 
-    const verifiedOtp = await db.otpVerification.findFirst({
+    const sessionId = otpSessionHashFromRequest(req);
+    const verifiedOtp = sessionId ? await db.otpVerification.findFirst({
       where: {
         phone: existingUser.phone,
         purpose: "DELETE_ACCOUNT",
+        sessionId,
         isVerified: true,
+        expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
-    });
+    }) : null;
 
     if (!verifiedOtp) {
       return res.status(403).json({
@@ -378,10 +401,23 @@ export const deleteAccount = async (req: Request, res: Response) => {
       });
     }
 
-    await db.$transaction([
-      db.otpVerification.deleteMany({ where: { phone: existingUser.phone } }),
-      db.user.delete({ where: { id: existingUser.id } }),
-    ]);
+    // Keep the database reference for retries if Cloudinary is unavailable.
+    const image = existingUser.vendor?.image;
+    if (image) await deleteVendorImage(image);
+
+    await db.$transaction(async (tx) => {
+      await tx.otpVerification.delete({
+        where: { id: verifiedOtp.id, isVerified: true, expiresAt: { gt: new Date() } },
+      });
+      await tx.otpVerification.deleteMany({ where: { phone: existingUser.phone } });
+      // Do not orphan a replacement image uploaded during deletion.
+      await tx.user.delete({
+        where: {
+          id: existingUser.id,
+          vendor: existingUser.vendor ? { is: { image } } : { is: null },
+        },
+      });
+    });
 
     res.clearCookie("token", {
       httpOnly: true,
@@ -390,13 +426,14 @@ export const deleteAccount = async (req: Request, res: Response) => {
       path: "/",
       expires: new Date(0),
     });
+    clearOtpSessionCookie(res);
 
     return res.status(200).json({
       message: "Account deleted successfully",
       success: true,
     });
   } catch (error: any) {
-    console.log("Error while deleting account: ", error.message);
+    console.error("Account deletion failed");
     return res.status(500).json({
       message: "Internal server error",
       success: false,

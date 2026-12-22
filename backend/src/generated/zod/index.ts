@@ -53,7 +53,7 @@ export const RequestsScalarFieldEnumSchema = z.enum(['id','vendorCustomerId','pr
 
 export const PushTokenScalarFieldEnumSchema = z.enum(['id','token','platform','userId','createdAt']);
 
-export const OtpVerificationScalarFieldEnumSchema = z.enum(['id','code','phone','purpose','isVerified','expiresAt','createdAt','updatedAt']);
+export const OtpVerificationScalarFieldEnumSchema = z.enum(['id','code','phone','purpose','isVerified','sessionId','failedAttempts','lockedUntil','expiresAt','createdAt','updatedAt']);
 
 export const SortOrderSchema = z.enum(['asc','desc']);
 
@@ -336,6 +336,12 @@ export const OtpVerificationSchema = z.object({
    * Becomes true once a subsequent user call provides the correct token.
    */
   isVerified: z.boolean(),
+  /**
+   * Hash of the single-use OTP session cookie that requested this code.
+   */
+  sessionId: z.string(),
+  failedAttempts: z.number().int(),
+  lockedUntil: z.coerce.date().nullable(),
   expiresAt: z.coerce.date(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
@@ -686,6 +692,9 @@ export const OtpVerificationSelectSchema: z.ZodType<Prisma.OtpVerificationSelect
   phone: z.boolean().optional(),
   purpose: z.boolean().optional(),
   isVerified: z.boolean().optional(),
+  sessionId: z.boolean().optional(),
+  failedAttempts: z.boolean().optional(),
+  lockedUntil: z.boolean().optional(),
   expiresAt: z.boolean().optional(),
   createdAt: z.boolean().optional(),
   updatedAt: z.boolean().optional(),
@@ -1547,6 +1556,9 @@ export const OtpVerificationWhereInputSchema: z.ZodType<Prisma.OtpVerificationWh
   phone: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
   purpose: z.union([ z.lazy(() => EnumOtpPurposeFilterSchema), z.lazy(() => OtpPurposeSchema) ]).optional(),
   isVerified: z.union([ z.lazy(() => BoolFilterSchema), z.boolean() ]).optional(),
+  sessionId: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
+  failedAttempts: z.union([ z.lazy(() => IntFilterSchema), z.number() ]).optional(),
+  lockedUntil: z.union([ z.lazy(() => DateTimeNullableFilterSchema), z.coerce.date() ]).optional().nullable(),
   expiresAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
   createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
   updatedAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
@@ -1558,6 +1570,9 @@ export const OtpVerificationOrderByWithRelationInputSchema: z.ZodType<Prisma.Otp
   phone: z.lazy(() => SortOrderSchema).optional(),
   purpose: z.lazy(() => SortOrderSchema).optional(),
   isVerified: z.lazy(() => SortOrderSchema).optional(),
+  sessionId: z.lazy(() => SortOrderSchema).optional(),
+  failedAttempts: z.lazy(() => SortOrderSchema).optional(),
+  lockedUntil: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
   expiresAt: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
   updatedAt: z.lazy(() => SortOrderSchema).optional(),
@@ -1566,18 +1581,18 @@ export const OtpVerificationOrderByWithRelationInputSchema: z.ZodType<Prisma.Otp
 export const OtpVerificationWhereUniqueInputSchema: z.ZodType<Prisma.OtpVerificationWhereUniqueInput> = z.union([
   z.object({
     id: z.uuid(),
-    phone_code: z.lazy(() => OtpVerificationPhoneCodeCompoundUniqueInputSchema),
+    phone_code_sessionId: z.lazy(() => OtpVerificationPhoneCodeSessionIdCompoundUniqueInputSchema),
   }),
   z.object({
     id: z.uuid(),
   }),
   z.object({
-    phone_code: z.lazy(() => OtpVerificationPhoneCodeCompoundUniqueInputSchema),
+    phone_code_sessionId: z.lazy(() => OtpVerificationPhoneCodeSessionIdCompoundUniqueInputSchema),
   }),
 ])
 .and(z.strictObject({
   id: z.uuid().optional(),
-  phone_code: z.lazy(() => OtpVerificationPhoneCodeCompoundUniqueInputSchema).optional(),
+  phone_code_sessionId: z.lazy(() => OtpVerificationPhoneCodeSessionIdCompoundUniqueInputSchema).optional(),
   AND: z.union([ z.lazy(() => OtpVerificationWhereInputSchema), z.lazy(() => OtpVerificationWhereInputSchema).array() ]).optional(),
   OR: z.lazy(() => OtpVerificationWhereInputSchema).array().optional(),
   NOT: z.union([ z.lazy(() => OtpVerificationWhereInputSchema), z.lazy(() => OtpVerificationWhereInputSchema).array() ]).optional(),
@@ -1585,6 +1600,9 @@ export const OtpVerificationWhereUniqueInputSchema: z.ZodType<Prisma.OtpVerifica
   phone: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
   purpose: z.union([ z.lazy(() => EnumOtpPurposeFilterSchema), z.lazy(() => OtpPurposeSchema) ]).optional(),
   isVerified: z.union([ z.lazy(() => BoolFilterSchema), z.boolean() ]).optional(),
+  sessionId: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
+  failedAttempts: z.union([ z.lazy(() => IntFilterSchema), z.number().int() ]).optional(),
+  lockedUntil: z.union([ z.lazy(() => DateTimeNullableFilterSchema), z.coerce.date() ]).optional().nullable(),
   expiresAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
   createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
   updatedAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
@@ -1596,12 +1614,17 @@ export const OtpVerificationOrderByWithAggregationInputSchema: z.ZodType<Prisma.
   phone: z.lazy(() => SortOrderSchema).optional(),
   purpose: z.lazy(() => SortOrderSchema).optional(),
   isVerified: z.lazy(() => SortOrderSchema).optional(),
+  sessionId: z.lazy(() => SortOrderSchema).optional(),
+  failedAttempts: z.lazy(() => SortOrderSchema).optional(),
+  lockedUntil: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
   expiresAt: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
   updatedAt: z.lazy(() => SortOrderSchema).optional(),
   _count: z.lazy(() => OtpVerificationCountOrderByAggregateInputSchema).optional(),
+  _avg: z.lazy(() => OtpVerificationAvgOrderByAggregateInputSchema).optional(),
   _max: z.lazy(() => OtpVerificationMaxOrderByAggregateInputSchema).optional(),
   _min: z.lazy(() => OtpVerificationMinOrderByAggregateInputSchema).optional(),
+  _sum: z.lazy(() => OtpVerificationSumOrderByAggregateInputSchema).optional(),
 });
 
 export const OtpVerificationScalarWhereWithAggregatesInputSchema: z.ZodType<Prisma.OtpVerificationScalarWhereWithAggregatesInput> = z.strictObject({
@@ -1613,6 +1636,9 @@ export const OtpVerificationScalarWhereWithAggregatesInputSchema: z.ZodType<Pris
   phone: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
   purpose: z.union([ z.lazy(() => EnumOtpPurposeWithAggregatesFilterSchema), z.lazy(() => OtpPurposeSchema) ]).optional(),
   isVerified: z.union([ z.lazy(() => BoolWithAggregatesFilterSchema), z.boolean() ]).optional(),
+  sessionId: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
+  failedAttempts: z.union([ z.lazy(() => IntWithAggregatesFilterSchema), z.number() ]).optional(),
+  lockedUntil: z.union([ z.lazy(() => DateTimeNullableWithAggregatesFilterSchema), z.coerce.date() ]).optional().nullable(),
   expiresAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
   createdAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
   updatedAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
@@ -2440,6 +2466,9 @@ export const OtpVerificationCreateInputSchema: z.ZodType<Prisma.OtpVerificationC
   phone: z.string(),
   purpose: z.lazy(() => OtpPurposeSchema),
   isVerified: z.boolean().optional(),
+  sessionId: z.string(),
+  failedAttempts: z.number().int().optional(),
+  lockedUntil: z.coerce.date().optional().nullable(),
   expiresAt: z.coerce.date(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
@@ -2451,6 +2480,9 @@ export const OtpVerificationUncheckedCreateInputSchema: z.ZodType<Prisma.OtpVeri
   phone: z.string(),
   purpose: z.lazy(() => OtpPurposeSchema),
   isVerified: z.boolean().optional(),
+  sessionId: z.string(),
+  failedAttempts: z.number().int().optional(),
+  lockedUntil: z.coerce.date().optional().nullable(),
   expiresAt: z.coerce.date(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
@@ -2462,6 +2494,9 @@ export const OtpVerificationUpdateInputSchema: z.ZodType<Prisma.OtpVerificationU
   phone: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   purpose: z.union([ z.lazy(() => OtpPurposeSchema), z.lazy(() => EnumOtpPurposeFieldUpdateOperationsInputSchema) ]).optional(),
   isVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
+  sessionId: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  failedAttempts: z.union([ z.number().int(),z.lazy(() => IntFieldUpdateOperationsInputSchema) ]).optional(),
+  lockedUntil: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
   expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
@@ -2473,6 +2508,9 @@ export const OtpVerificationUncheckedUpdateInputSchema: z.ZodType<Prisma.OtpVeri
   phone: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   purpose: z.union([ z.lazy(() => OtpPurposeSchema), z.lazy(() => EnumOtpPurposeFieldUpdateOperationsInputSchema) ]).optional(),
   isVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
+  sessionId: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  failedAttempts: z.union([ z.number().int(),z.lazy(() => IntFieldUpdateOperationsInputSchema) ]).optional(),
+  lockedUntil: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
   expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
@@ -2484,6 +2522,9 @@ export const OtpVerificationCreateManyInputSchema: z.ZodType<Prisma.OtpVerificat
   phone: z.string(),
   purpose: z.lazy(() => OtpPurposeSchema),
   isVerified: z.boolean().optional(),
+  sessionId: z.string(),
+  failedAttempts: z.number().int().optional(),
+  lockedUntil: z.coerce.date().optional().nullable(),
   expiresAt: z.coerce.date(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
@@ -2495,6 +2536,9 @@ export const OtpVerificationUpdateManyMutationInputSchema: z.ZodType<Prisma.OtpV
   phone: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   purpose: z.union([ z.lazy(() => OtpPurposeSchema), z.lazy(() => EnumOtpPurposeFieldUpdateOperationsInputSchema) ]).optional(),
   isVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
+  sessionId: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  failedAttempts: z.union([ z.number().int(),z.lazy(() => IntFieldUpdateOperationsInputSchema) ]).optional(),
+  lockedUntil: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
   expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
@@ -2506,6 +2550,9 @@ export const OtpVerificationUncheckedUpdateManyInputSchema: z.ZodType<Prisma.Otp
   phone: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   purpose: z.union([ z.lazy(() => OtpPurposeSchema), z.lazy(() => EnumOtpPurposeFieldUpdateOperationsInputSchema) ]).optional(),
   isVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
+  sessionId: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  failedAttempts: z.union([ z.number().int(),z.lazy(() => IntFieldUpdateOperationsInputSchema) ]).optional(),
+  lockedUntil: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
   expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
@@ -3332,9 +3379,10 @@ export const BoolFilterSchema: z.ZodType<Prisma.BoolFilter> = z.strictObject({
   not: z.union([ z.boolean(),z.lazy(() => NestedBoolFilterSchema) ]).optional(),
 });
 
-export const OtpVerificationPhoneCodeCompoundUniqueInputSchema: z.ZodType<Prisma.OtpVerificationPhoneCodeCompoundUniqueInput> = z.strictObject({
+export const OtpVerificationPhoneCodeSessionIdCompoundUniqueInputSchema: z.ZodType<Prisma.OtpVerificationPhoneCodeSessionIdCompoundUniqueInput> = z.strictObject({
   phone: z.string(),
   code: z.string(),
+  sessionId: z.string(),
 });
 
 export const OtpVerificationCountOrderByAggregateInputSchema: z.ZodType<Prisma.OtpVerificationCountOrderByAggregateInput> = z.strictObject({
@@ -3343,9 +3391,16 @@ export const OtpVerificationCountOrderByAggregateInputSchema: z.ZodType<Prisma.O
   phone: z.lazy(() => SortOrderSchema).optional(),
   purpose: z.lazy(() => SortOrderSchema).optional(),
   isVerified: z.lazy(() => SortOrderSchema).optional(),
+  sessionId: z.lazy(() => SortOrderSchema).optional(),
+  failedAttempts: z.lazy(() => SortOrderSchema).optional(),
+  lockedUntil: z.lazy(() => SortOrderSchema).optional(),
   expiresAt: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
   updatedAt: z.lazy(() => SortOrderSchema).optional(),
+});
+
+export const OtpVerificationAvgOrderByAggregateInputSchema: z.ZodType<Prisma.OtpVerificationAvgOrderByAggregateInput> = z.strictObject({
+  failedAttempts: z.lazy(() => SortOrderSchema).optional(),
 });
 
 export const OtpVerificationMaxOrderByAggregateInputSchema: z.ZodType<Prisma.OtpVerificationMaxOrderByAggregateInput> = z.strictObject({
@@ -3354,6 +3409,9 @@ export const OtpVerificationMaxOrderByAggregateInputSchema: z.ZodType<Prisma.Otp
   phone: z.lazy(() => SortOrderSchema).optional(),
   purpose: z.lazy(() => SortOrderSchema).optional(),
   isVerified: z.lazy(() => SortOrderSchema).optional(),
+  sessionId: z.lazy(() => SortOrderSchema).optional(),
+  failedAttempts: z.lazy(() => SortOrderSchema).optional(),
+  lockedUntil: z.lazy(() => SortOrderSchema).optional(),
   expiresAt: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
   updatedAt: z.lazy(() => SortOrderSchema).optional(),
@@ -3365,9 +3423,16 @@ export const OtpVerificationMinOrderByAggregateInputSchema: z.ZodType<Prisma.Otp
   phone: z.lazy(() => SortOrderSchema).optional(),
   purpose: z.lazy(() => SortOrderSchema).optional(),
   isVerified: z.lazy(() => SortOrderSchema).optional(),
+  sessionId: z.lazy(() => SortOrderSchema).optional(),
+  failedAttempts: z.lazy(() => SortOrderSchema).optional(),
+  lockedUntil: z.lazy(() => SortOrderSchema).optional(),
   expiresAt: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
   updatedAt: z.lazy(() => SortOrderSchema).optional(),
+});
+
+export const OtpVerificationSumOrderByAggregateInputSchema: z.ZodType<Prisma.OtpVerificationSumOrderByAggregateInput> = z.strictObject({
+  failedAttempts: z.lazy(() => SortOrderSchema).optional(),
 });
 
 export const EnumOtpPurposeWithAggregatesFilterSchema: z.ZodType<Prisma.EnumOtpPurposeWithAggregatesFilter> = z.strictObject({

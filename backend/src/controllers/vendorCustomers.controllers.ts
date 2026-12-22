@@ -1,3 +1,4 @@
+import { canLinkCustomer } from "../services/play-review.service.js";
 import { Request, Response } from "express"
 import { VendorCustomersSchema } from "../generated/zod/index.js"
 import { db } from "../libs/db.js";
@@ -26,6 +27,12 @@ export const addCustomers = async (req: Request, res: Response) => {
     }
 
     const { customerPhone } = validateBody.data
+    if (!req.vendor || !canLinkCustomer(req.vendor.id, customerPhone)) {
+      return res.status(403).json({
+        success: false,
+        message: "Review accounts can only be linked to other review accounts.",
+      });
+    }
     const user = await db.user.findUnique({ where: { phone: customerPhone } })
 
     if (!user) {
