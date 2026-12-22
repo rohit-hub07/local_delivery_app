@@ -1,5 +1,5 @@
 import { reviewerCode, reviewRole, reviewShopId } from "./play-review.service.js";
-import { randomInt } from "node:crypto";
+import { randomInt, timingSafeEqual } from "node:crypto";
 import { db } from "../libs/db.js";
 import type { OtpPurpose } from "@prisma/client";
 
@@ -23,6 +23,25 @@ function generateOtpCode(): string {
 function buildExpiresAt(): Date {
   const minutes = Number(process.env.OTP_EXPIRY_MINUTES) || 10;
   return new Date(Date.now() + minutes * 60 * 1000);
+}
+
+function positiveEnvNumber(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+function codesMatch(left: string, right: string): boolean {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export class OtpAttemptError extends Error {
+  readonly status = 429;
+}
+
+export class OtpRateLimitError extends Error {
+  readonly status = 429;
 }
 
 /**
@@ -83,6 +102,28 @@ async function callFast2Sms(phone: string, code: string): Promise<any> {
   return json;
 }
 
+async function assertResendCooldown(
+  phone: string,
+  purpose: OtpPurpose,
+  sessionId: string
+): Promise<void> {
+  const cooldownSeconds = positiveEnvNumber("OTP_RESEND_COOLDOWN_SECONDS", 30);
+  const existing = await db.otpVerification.findFirst({
+    where: { phone, purpose, sessionId },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!existing) return;
+
+  const remainingSeconds = Math.ceil(
+    cooldownSeconds - (Date.now() - new Date(existing.createdAt).getTime()) / 1000
+  );
+  if (remainingSeconds > 0) {
+    throw new OtpRateLimitError(
+      `Please wait ${remainingSeconds} second(s) before requesting another OTP.`
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Public service methods
 // ---------------------------------------------------------------------------
@@ -94,8 +135,11 @@ async function callFast2Sms(phone: string, code: string): Promise<any> {
  */
 export async function sendOtp(
   phone: string,
-  purpose: OtpPurpose
+  purpose: OtpPurpose,
+  sessionId: string
 ): Promise<void> {
+  await assertResendCooldown(phone, purpose, sessionId);
+
   const reviewCode = reviewerCode(phone, purpose);
   if (reviewCode) {
     // Never replace the OTP for a real account that happens to use this number.
@@ -108,22 +152,28 @@ export async function sendOtp(
       }
     }
     await db.otpVerification.deleteMany({
-      where: { phone },
+      where: { phone, purpose, sessionId },
     });
     await db.otpVerification.create({
       data: {
         phone,
         code: reviewCode,
         purpose,
+        sessionId,
         expiresAt: buildExpiresAt(),
       },
     });
     return;
   }
-  // Clean up any old unverified OTPs for this phone + purpose before creating
-  // a fresh one, so old codes can't be replayed.
+  // Only invalidate codes issued to this session. A different device's OTP
+  // must not be invalidated by an unrelated request.
   await db.otpVerification.deleteMany({
-    where: { phone, purpose, ...(purpose === "DELETE_ACCOUNT" ? {} : { isVerified: false }) },
+    where: {
+      phone,
+      purpose,
+      sessionId,
+      ...(purpose === "DELETE_ACCOUNT" ? {} : { isVerified: false }),
+    },
   });
 
   const code = generateOtpCode();
@@ -132,7 +182,7 @@ export async function sendOtp(
   // Persist the OTP BEFORE calling Fast2SMS. If the SMS fails the row is left
   // behind; the next sendOtp / resendOtp call will delete it and start fresh.
   await db.otpVerification.create({
-    data: { phone, code, purpose, expiresAt },
+    data: { phone, code, purpose, sessionId, expiresAt },
   });
 
   await callFast2Sms(phone, code);
@@ -149,12 +199,11 @@ export async function sendOtp(
 export async function verifyOtp(
   phone: string,
   code: string,
-  purpose: OtpPurpose
+  purpose: OtpPurpose,
+  sessionId: string
 ): Promise<void> {
-  const expected = reviewerCode(phone, purpose);
-  if (expected && expected !== code) throw new Error("Invalid OTP. Please check the code and try again.");
   const record = await db.otpVerification.findFirst({
-    where: { phone, code, purpose, isVerified: false },
+    where: { phone, purpose, sessionId, isVerified: false },
     orderBy: { createdAt: "desc" },
   });
 
@@ -167,6 +216,48 @@ export async function verifyOtp(
     await db.otpVerification.delete({ where: { id: record.id } });
     throw new Error(
       "Your OTP has expired. Please request a new one."
+    );
+  }
+
+  const now = new Date();
+  if (record.lockedUntil && record.lockedUntil > now) {
+    const minutes = Math.ceil((record.lockedUntil.getTime() - now.getTime()) / 60000);
+    throw new OtpAttemptError(
+      `Too many incorrect OTP attempts. Please try again in ${minutes} minute(s).`
+    );
+  }
+
+  if (record.lockedUntil && record.lockedUntil <= now) {
+    await db.otpVerification.update({
+      where: { id: record.id },
+      data: { failedAttempts: 0, lockedUntil: null },
+    });
+    record.failedAttempts = 0;
+    record.lockedUntil = null;
+  }
+
+  if (!codesMatch(code, record.code)) {
+    const maxAttempts = positiveEnvNumber("OTP_MAX_ATTEMPTS", 5);
+    const failedAttempts = record.failedAttempts + 1;
+    const lockedUntil = failedAttempts >= maxAttempts
+      ? new Date(now.getTime() + positiveEnvNumber("OTP_LOCK_MINUTES", 15) * 60 * 1000)
+      : null;
+
+    await db.otpVerification.update({
+      where: { id: record.id },
+      data: {
+        failedAttempts,
+        ...(lockedUntil ? { lockedUntil } : {}),
+      },
+    });
+
+    if (lockedUntil) {
+      throw new OtpAttemptError(
+        `Too many incorrect OTP attempts. Please try again in ${positiveEnvNumber("OTP_LOCK_MINUTES", 15)} minute(s).`
+      );
+    }
+    throw new Error(
+      `Invalid OTP. ${maxAttempts - failedAttempts} attempt(s) remaining.`
     );
   }
 
@@ -184,7 +275,8 @@ export async function verifyOtp(
  */
 export async function resendOtp(
   phone: string,
-  purpose: OtpPurpose
+  purpose: OtpPurpose,
+  sessionId: string
 ): Promise<void> {
-  await sendOtp(phone, purpose);
+  await sendOtp(phone, purpose, sessionId);
 }

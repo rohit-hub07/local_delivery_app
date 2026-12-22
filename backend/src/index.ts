@@ -11,31 +11,12 @@ import requestRouter from "./routes/requests.routes.js";
 import cors from "cors"
 import { Server } from "socket.io"
 import http from "http"
+import jwt from "jsonwebtoken"
 import pushRouter from "./routes/push.notification.routes.js";
 import otpRouter from "./routes/otp.routes.js";
+import { db } from "./libs/db.js";
 
 dotenv.config();
-
-const app = express();
-const server = http.createServer(app)
-const io = new Server(server, { cors: { origin: "*" } })
-
-io.on('connection', (socket) => {
-  socket.on('join_room', (userId) => {
-    console.log("-------------------")
-    console.log(`User: ${userId} joined room`)
-    console.log("-------------------")
-    socket.join(String(userId))
-    
-  })
-})
-
-
-app.use((req, res, next) => {
-  req.io = io;
-  next();
-});
-
 
 // hard coded apis for develeopment will change this once the app is ready
 const allowedOrigins = [
@@ -43,6 +24,84 @@ const allowedOrigins = [
   'http://127.0.0.1:8081',
   'http://localhost:8081'
 ];
+
+const app = express();
+const server = http.createServer(app)
+const io = new Server(server, {
+  cors: {
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
+    credentials: true,
+  },
+})
+
+function parseCookies(header?: string): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!header) return cookies;
+  for (const part of header.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator === -1) continue;
+    const name = part.slice(0, separator).trim();
+    if (!name) continue;
+    cookies[name] = decodeURIComponent(part.slice(separator + 1).trim());
+  }
+  return cookies;
+}
+
+io.use(async (socket, next) => {
+  try {
+    const token = parseCookies(socket.handshake.headers.cookie).token;
+    if (!token) return next(new Error("Unauthorized"));
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as { id: string };
+    const user = await db.user.findUnique({
+      where: { id: decoded.id },
+      select: { id: true, role: true },
+    });
+    if (!user) return next(new Error("Unauthorized"));
+
+    socket.data.user = user;
+    return next();
+  } catch {
+    return next(new Error("Unauthorized"));
+  }
+})
+
+io.on('connection', (socket) => {
+  socket.on('join_room', async (requestedId, acknowledge) => {
+    try {
+      const user = socket.data.user as { id: string; role: string };
+      const room = String(requestedId);
+      let allowed = room === user.id;
+
+      if (!allowed && user.role === "VENDOR") {
+        const vendor = await db.vendor.findUnique({
+          where: { userId: user.id },
+          select: { id: true },
+        });
+        allowed = vendor?.id === room;
+      }
+
+      if (!allowed) {
+        if (typeof acknowledge === "function") {
+          acknowledge({ success: false, message: "Not authorized to join this room" });
+        }
+        return;
+      }
+
+      await socket.join(room);
+      if (typeof acknowledge === "function") acknowledge({ success: true });
+    } catch {
+      if (typeof acknowledge === "function") {
+        acknowledge({ success: false, message: "Could not join room" });
+      }
+    }
+  })
+})
+
+app.use((req, res, next) => {
+  req.io = io;
+  next();
+});
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;

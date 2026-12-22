@@ -5,6 +5,7 @@ import { z } from "zod"
 // import { UserSchema } from "../generated/zod/index.js";
 import { UserSchema } from "../generated/zod/index.js";
 import { db } from "../libs/db.js";
+import { clearOtpSessionCookie, otpSessionHashFromRequest } from "../libs/otp-session.js";
 import jwt from "jsonwebtoken"
 import dotenv from "dotenv"
 
@@ -45,16 +46,18 @@ export const signupController = async (req: Request, res: Response) => {
     // OTP VERIFICATION GUARD (SIGNUP)
     // -----------------------------------------------------------------------
     // Check if there is a verified OTP for this phone + purpose (SIGNUP)
-    // that hasn't been used (consumed) yet.
-    const verifiedOtp = await db.otpVerification.findFirst({
+    // that hasn't been used (consumed) yet, issued to this OTP session.
+    const sessionId = otpSessionHashFromRequest(req);
+    const verifiedOtp = sessionId ? await db.otpVerification.findFirst({
       where: {
         phone,
         purpose: "SIGNUP",
+        sessionId,
         isVerified: true,
         expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
-    });
+    }) : null;
 
     if (!verifiedOtp) {
       return res.status(403).json({
@@ -91,6 +94,7 @@ export const signupController = async (req: Request, res: Response) => {
     // Consume the OTP so it can't be used again to register the same phone
     // (though the DB unique constraint on phone prevents this anyway).
     await db.otpVerification.delete({ where: { id: verifiedOtp.id } });
+    clearOtpSessionCookie(res);
 
     if (!newUser) {
       return res.status(500).json({
@@ -156,16 +160,18 @@ export const loginController = async (req: Request, res: Response) => {
       return res.status(503).json({ success: false, message: "Review shop unavailable." });
     }
     const reviewCode = reviewerCode(phone, "LOGIN");
-    const verifiedOtp = await db.otpVerification.findFirst({
+    const sessionId = otpSessionHashFromRequest(req);
+    const verifiedOtp = sessionId ? await db.otpVerification.findFirst({
       where: {
         phone,
         purpose: "LOGIN",
+        sessionId,
         ...(reviewCode ? { code: reviewCode } : {}),
         isVerified: true,
         expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
-    });
+    }) : null;
 
     if (!verifiedOtp) {
       return res.status(403).json({
@@ -210,6 +216,7 @@ export const loginController = async (req: Request, res: Response) => {
 
     // OTP consumed on successful login
     await db.otpVerification.delete({ where: { id: verifiedOtp.id } });
+    clearOtpSessionCookie(res);
 
     const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET as string, { expiresIn: '60d' });
 
@@ -375,15 +382,17 @@ export const deleteAccount = async (req: Request, res: Response) => {
       });
     }
 
-    const verifiedOtp = await db.otpVerification.findFirst({
+    const sessionId = otpSessionHashFromRequest(req);
+    const verifiedOtp = sessionId ? await db.otpVerification.findFirst({
       where: {
         phone: existingUser.phone,
         purpose: "DELETE_ACCOUNT",
+        sessionId,
         isVerified: true,
         expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: "desc" },
-    });
+    }) : null;
 
     if (!verifiedOtp) {
       return res.status(403).json({
@@ -417,6 +426,7 @@ export const deleteAccount = async (req: Request, res: Response) => {
       path: "/",
       expires: new Date(0),
     });
+    clearOtpSessionCookie(res);
 
     return res.status(200).json({
       message: "Account deleted successfully",

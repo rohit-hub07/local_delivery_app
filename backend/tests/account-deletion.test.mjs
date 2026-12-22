@@ -23,6 +23,7 @@ const db = globalThis.prisma = {
 const { default: cloudinary, deleteVendorImage } = await import("../src/libs/cloudinary.ts");
 const { deleteAccount } = await import("../src/controllers/user.controllers.ts");
 const { sendOtp, verifyOtp } = await import("../src/services/fast2sms.service.ts");
+const { hashOtpSession } = await import("../src/libs/otp-session.ts");
 const url = "https://res.cloudinary.com/test-cloud/image/upload/v123/vendor_profiles/shop.jpg";
 
 test("reject unexpected Cloudinary accounts and unrelated folders", async () => {
@@ -44,6 +45,7 @@ for (const [scenario, status] of [
       assert.equal(where.phone, phone);
       assert.equal(where.purpose, "DELETE_ACCOUNT");
       assert.equal(where.isVerified, true);
+      assert.equal(where.sessionId, hashOtpSession("test-otp-session"));
       assert.ok(where.expiresAt.gt instanceof Date);
       return scenario === "expired" ? null : { id: "otp" };
     });
@@ -63,10 +65,10 @@ for (const [scenario, status] of [
     }));
     const response = {
       status(n) { this.code = n; return this; },
-      clearCookie() { calls.push("cookie"); },
+      clearCookie(name) { if (name === "token") calls.push("cookie"); },
       json(body) { this.body = body; },
     };
-    await deleteAccount({user}, response);
+    await deleteAccount({user, cookies: { otp_session: "test-otp-session" }}, response);
     assert.equal(response.code, status);
     assert.equal(response.body.success, status === 200);
     assert.deepEqual(calls, [
@@ -79,13 +81,14 @@ for (const [scenario, status] of [
 test("reviewer verification requires an issued, unexpired OTP", async (t) => {
   let row;
   t.mock.method(db.otpVerification, "deleteMany", async () => { row = null; });
-  t.mock.method(db.otpVerification, "create", async ({data}) => { row = data; });
+  t.mock.method(db.otpVerification, "create", async ({data}) => { row = {...data, createdAt: new Date()}; });
   t.mock.method(db.otpVerification, "findFirst", async () => row);
   t.mock.method(db.otpVerification, "update", async () => { row.isVerified = true; });
-  await assert.rejects(verifyOtp(customerPhone, customerCode, "LOGIN"), /Invalid OTP/);
-  await sendOtp(customerPhone, "LOGIN");
+  const sessionId = hashOtpSession("test-otp-session");
+  await assert.rejects(verifyOtp(customerPhone, customerCode, "LOGIN", sessionId), /Invalid OTP/);
+  await sendOtp(customerPhone, "LOGIN", sessionId);
   assert.equal(row.code, customerCode);
   assert.ok(row.expiresAt > new Date());
-  await verifyOtp(customerPhone, row.code, "LOGIN");
+  await verifyOtp(customerPhone, row.code, "LOGIN", sessionId);
   assert.equal(row.isVerified, true);
 });

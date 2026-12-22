@@ -101,6 +101,7 @@ export const useSocketStore = create<SocketStore>()((set, get) => ({
 
     const socket = io(process.env.EXPO_PUBLIC_BACKEND_URL, {
       transports: ["websocket"],
+      withCredentials: true,
       autoConnect: true
     })
 
