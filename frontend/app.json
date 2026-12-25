@@ -4,6 +4,7 @@
     "slug": "customer-management",
     "version": "1.0.0",
     "orientation": "portrait",
+    "scheme": "oaagya",
     "icon": "./assets/oAaGaya.png",
     "userInterfaceStyle": "light",
     "ios": {
@@ -24,7 +25,7 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE"
       ],
-      "package": "com.oaagya.app"
+      "package": "com.vengeace.customermanagement"
     },
     "web": {
       "favicon": "./assets/oAaGaya-launcher-safe.png"
@@ -41,14 +42,12 @@
           "color": "#FFFFFF"
         }
       ],
-
       [
         "expo-image-picker",
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to access your photos so you can set a shop photo for your profile."
         }
       ],
-
       [
         "expo-splash-screen",
         {
@@ -57,7 +56,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
         }
-      ]
+      ],
+      "expo-font"
     ],
     "extra": {
       "eas": {

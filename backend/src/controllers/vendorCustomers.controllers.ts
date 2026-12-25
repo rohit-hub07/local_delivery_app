@@ -1,4 +1,5 @@
 import { canLinkCustomer } from "../services/play-review.service.js";
+import { normalizePhone } from "../utils/phone.js";
 import { Request, Response } from "express"
 import { VendorCustomersSchema } from "../generated/zod/index.js"
 import { db } from "../libs/db.js";
@@ -26,7 +27,15 @@ export const addCustomers = async (req: Request, res: Response) => {
       });
     }
 
-    const { customerPhone } = validateBody.data
+    const normalizedPhone = normalizePhone(validateBody.data.customerPhone)
+    if (!normalizedPhone) {
+      return res.status(400).json({
+        success: false,
+        message: "Validation failed",
+        fieldErrors: { customerPhone: ["Enter a valid phone number."] },
+      });
+    }
+    const customerPhone = normalizedPhone
     if (!req.vendor || !canLinkCustomer(req.vendor.id, customerPhone)) {
       return res.status(403).json({
         success: false,

@@ -7,13 +7,26 @@ import { useEffect } from "react";
 import { registerPushToken } from "./src/services/registerForPushToken";
 import * as Notifications from "expo-notifications";
 import { handleNotificationResponse, handleNotificationReceived } from "./src/libs/notifications";
-import { AppState } from "react-native";
+import { AppState, Linking } from "react-native";
 import { useAuthStore } from "./src/context/vendorContext/AuthContext";
+import { parseAuthLink, useAuthLinkStore } from "./src/context/vendorContext/AuthLinkStore";
 import { reconcileVendorRequestNotifications } from "./src/context/websocket/WebSocketStore";
 
 export default function App() {
   useEffect(() => {
     registerPushToken();
+
+    Linking.getInitialURL().then((url) => {
+      if (url) {
+        const parsed = parseAuthLink(url);
+        if (parsed) useAuthLinkStore.getState().setLink(parsed);
+      }
+    }).catch(() => {});
+
+    const linkListener = Linking.addEventListener("url", ({ url }) => {
+      const parsed = parseAuthLink(url);
+      if (parsed) useAuthLinkStore.getState().setLink(parsed);
+    });
 
     const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
       handleNotificationResponse(response);
@@ -30,6 +43,7 @@ export default function App() {
     });
 
     return () => {
+      linkListener.remove();
       responseListener.remove();
       receivedListener.remove();
       appStateSubscription.remove();

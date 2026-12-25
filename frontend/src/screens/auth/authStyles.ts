@@ -1,0 +1,161 @@
+import { StyleSheet } from "react-native";
+import { COLORS, SHADOWS } from "../../theme/tokens";
+
+export const authScreenStyles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  content: {
+    flexGrow: 1,
+    justifyContent: "center",
+    padding: 24,
+  },
+  iconCircle: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+    marginBottom: 18,
+  },
+  iconText: {
+    fontSize: 34,
+  },
+  title: {
+    fontSize: 25,
+    fontWeight: "800",
+    marginBottom: 8,
+    textAlign: "center",
+    color: COLORS.ink,
+    letterSpacing: -0.5,
+  },
+  subtitle: {
+    fontSize: 15,
+    fontWeight: "500",
+    color: COLORS.inkSoft,
+    textAlign: "center",
+    marginBottom: 28,
+    lineHeight: 22,
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: "800",
+    marginBottom: 8,
+    color: "#1E293B",
+  },
+  input: {
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    fontSize: 16,
+    fontWeight: "500",
+    backgroundColor: COLORS.inputBg,
+    color: COLORS.ink,
+    marginBottom: 16,
+  },
+  passwordRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 16,
+  },
+  passwordInput: {
+    flex: 1,
+    marginBottom: 0,
+  },
+  eyeButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
+  },
+  eyeText: {
+    color: COLORS.primaryDark,
+    fontWeight: "700",
+    fontSize: 13,
+  },
+  primaryButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 14,
+    height: 54,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOWS.button,
+  },
+  disabledButton: {
+    backgroundColor: COLORS.primaryMuted,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  buttonText: {
+    color: "#fff",
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  secondaryButton: {
+    borderRadius: 14,
+    height: 50,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.primarySoft,
+    marginTop: 12,
+  },
+  secondaryButtonText: {
+    color: COLORS.primaryDark,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  link: {
+    alignSelf: "center",
+    paddingVertical: 14,
+    marginTop: 8,
+  },
+  linkText: {
+    color: COLORS.primary,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  statusCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: 16,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: COLORS.borderSoft,
+    marginBottom: 22,
+    ...SHADOWS.card,
+  },
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  statusLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.inkMuted,
+  },
+  statusValue: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: COLORS.ink,
+  },
+  statusVerified: {
+    color: COLORS.success,
+  },
+  statusPending: {
+    color: COLORS.warning,
+  },
+  helper: {
+    fontSize: 13,
+    color: COLORS.inkMuted,
+    fontWeight: "500",
+    lineHeight: 20,
+    marginTop: 12,
+    textAlign: "center",
+  },
+});
