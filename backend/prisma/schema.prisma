@@ -60,10 +60,13 @@ enum SubscriptionStatus {
 }
 
 enum OtpPurpose {
-  SIGNUP
-  LOGIN
   CHANGE_PHONE
-  DELETE_ACCOUNT
+}
+
+enum TokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  ACCOUNT_DELETION
 }
 
 model User {
@@ -72,6 +75,10 @@ model User {
   name      String
   /// @zod.string.regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" })
   phone     String   @unique
+  /// @zod.string.email({ message: "Invalid email address" })
+  email         String?  @unique
+  passwordHash  String?
+  emailVerified Boolean  @default(false)
   address   String
   role      Role     @default(CUSTOMER)
   createdAt DateTime @default(now())
@@ -80,6 +87,30 @@ model User {
   vendor          Vendor?           @relation("VendorIdRelation")
   vendorcustomers VendorCustomers[] @relation("CustomerIdRelation")
   pushToken       PushToken[]
+  authTokens      AuthToken[]
+}
+
+/// Single-use, expiring authentication tokens. Only the SHA-256 hash of the
+/// raw token is stored; the raw token is emailed to the user and never saved.
+model AuthToken {
+  id           String    @id @default(uuid())
+  tokenHash    String    @unique
+  userId       String?
+  type         TokenType
+  payload      Json?
+  pendingEmail String?
+  pendingPhone String?
+  expiresAt    DateTime
+  usedAt       DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([userId, type, expiresAt])
+  @@index([pendingEmail])
+  @@index([pendingPhone])
 }
 
 model Vendor {

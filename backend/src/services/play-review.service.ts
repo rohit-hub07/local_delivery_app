@@ -1,11 +1,11 @@
 import "dotenv/config";
-import type { OtpPurpose } from "@prisma/client";
+import { normalizePhone } from "../utils/phone.js";
 
-export const customerReviewPhone = process.env.PLAY_CUSTOMER_REVIEW_PHONE?.trim() || null;
-const customerReviewOtp = process.env.PLAY_CUSTOMER_REVIEW_OTP?.trim() || null;
-if ((customerReviewPhone || customerReviewOtp) &&
-    (!customerReviewPhone || !/^[6-9]\d{9}$/.test(customerReviewPhone) ||
-     !customerReviewOtp || !/^\d{6}$/.test(customerReviewOtp))) {
+export const customerReviewPhone =
+  normalizePhone(process.env.PLAY_CUSTOMER_REVIEW_PHONE?.trim() || "") || null;
+const customerReviewPassword = process.env.PLAY_CUSTOMER_REVIEW_OTP?.trim() || null;
+if ((customerReviewPhone || customerReviewPassword) &&
+    (!customerReviewPhone || !customerReviewPassword)) {
   throw new Error("Invalid Play customer reviewer configuration");
 }
 
@@ -17,9 +17,9 @@ if (reviewShopId && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(revie
 }
 
 export function vendorReviewPhone(): string | undefined {
-  const phone = process.env.PLAY_VENDOR_REVIEW_PHONE?.trim();
+  const phone = normalizePhone(process.env.PLAY_VENDOR_REVIEW_PHONE?.trim() || "");
   if (!phone) return undefined;
-  if (!reviewShopId || !/^[6-9]\d{9}$/.test(phone) || phone === customerReviewPhone) {
+  if (!reviewShopId || phone === customerReviewPhone) {
     throw new Error("Invalid Play vendor reviewer configuration");
   }
   return phone;
@@ -31,20 +31,17 @@ export function reviewRole(phone: string) {
   return null;
 }
 
-export function reviewerCode(phone: string, purpose: OtpPurpose) {
+export function reviewerPassword(phone: string): string | null {
   const role = reviewRole(phone);
   if (!role) return null;
-  if (purpose !== "LOGIN" && purpose !== "DELETE_ACCOUNT") {
-    throw new Error("Reserved reviewer account");
-  }
-  if (role === "CUSTOMER") return customerReviewOtp;
-  const code = process.env.PLAY_VENDOR_REVIEW_OTP?.trim();
-  if (!code || !/^\d{6}$/.test(code) || code === customerReviewOtp) {
+  if (role === "CUSTOMER") return customerReviewPassword;
+  const password = process.env.PLAY_VENDOR_REVIEW_OTP?.trim();
+  if (!password || password === customerReviewPassword) {
     throw new Error("Invalid Play vendor reviewer configuration");
   }
-  return code;
+  return password;
 }
 
 export function canLinkCustomer(vendorId: string, customerPhone: string) {
-  return (vendorId === reviewShopId) === (customerPhone === customerReviewPhone);
+  return (vendorId === reviewShopId) === (normalizePhone(customerPhone) === customerReviewPhone);
 }

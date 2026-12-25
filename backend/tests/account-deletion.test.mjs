@@ -1,29 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
-const customerPhone = "7000000002";
-const customerCode = "074826";
-process.env.PLAY_CUSTOMER_REVIEW_PHONE = customerPhone;
-process.env.PLAY_CUSTOMER_REVIEW_OTP = customerCode;
-process.env.PLAY_VENDOR_REVIEW_PHONE = "";
+const hashToken = (token) => createHash("sha256").update(token).digest("hex");
+
 process.env.DATABASE_URL = "postgresql://localhost:1/unused";
 process.env.CLOUDINARY_CLOUD_NAME = "test-cloud";
 process.env.CLOUDINARY_API_KEY = "test";
 process.env.CLOUDINARY_API_SECRET = "test";
+process.env.BREVO_API_KEY = "xkeysib-test-key";
+process.env.BREVO_SENDER_EMAIL = "sender@example.com";
+process.env.FRONTEND_URL = "oaagya://";
+process.env.PUBLIC_API_URL = "https://api.example.com";
 
-// Use the database module's shared client hook instead of a live database.
 const unexpected = () => { throw new Error("Unexpected database call"); };
 const db = globalThis.prisma = {
-  user: { findUnique: unexpected },
-  otpVerification: {
-    findFirst: unexpected, deleteMany: unexpected, create: unexpected, update: unexpected,
-  },
+  authToken: { findUnique: unexpected, deleteMany: unexpected, create: unexpected },
+  pushToken: { deleteMany: unexpected },
+  user: { findUnique: unexpected, delete: unexpected, update: unexpected },
+      vendorCustomers: { count: unexpected, updateMany: unexpected },
+      vendor: { count: unexpected },
+  subscriptionHistory: { count: unexpected },
   $transaction: unexpected,
 };
 const { default: cloudinary, deleteVendorImage } = await import("../src/libs/cloudinary.ts");
-const { deleteAccount } = await import("../src/controllers/user.controllers.ts");
-const { sendOtp, verifyOtp } = await import("../src/services/fast2sms.service.ts");
+const { confirmAccountDeletionController, requestAccountDeletionController } =
+  await import("../src/controllers/auth.controllers.ts");
+
 const url = "https://res.cloudinary.com/test-cloud/image/upload/v123/vendor_profiles/shop.jpg";
+const rawToken = "a".repeat(64);
+
+function response() {
+  return {
+    status(n) { this.code = n; return this; },
+    clearCookie() { this.cookieName = "token"; },
+    json(body) { this.body = body; },
+  };
+}
 
 test("reject unexpected Cloudinary accounts and unrelated folders", async () => {
   await assert.rejects(deleteVendorImage(url.replace("test-cloud", "other")), /Unexpected/);
@@ -31,22 +44,28 @@ test("reject unexpected Cloudinary accounts and unrelated folders", async () => 
 });
 
 for (const [scenario, status] of [
-  ["expired", 403], ["customer", 200], ["reviewer", 200],
-  ["vendor", 200], ["missing image", 200], ["provider error", 500]
+  ["customer", 200], ["vendor", 200], ["reviewer", 200],
+  ["missing image", 200], ["provider error", 500],
 ]) {
-  test(scenario, async (t) => {
+  test(`confirm deletion: ${scenario}`, async (t) => {
     const hasImage = ["vendor", "missing image", "provider error"].includes(scenario);
-    const phone = scenario === "reviewer" ? customerPhone : "7000000001";
-    const user = { id: "user", phone, vendor: hasImage ? { image: url } : null };
+    const linked = ["vendor", "reviewer"].includes(scenario);
+    const user = { id: "user", vendor: hasImage ? { image: url } : null };
     const calls = [];
-    t.mock.method(db.user, "findUnique", async () => user);
-    t.mock.method(db.otpVerification, "findFirst", async ({ where }) => {
-      assert.equal(where.phone, phone);
-      assert.equal(where.purpose, "DELETE_ACCOUNT");
-      assert.equal(where.isVerified, true);
-      assert.ok(where.expiresAt.gt instanceof Date);
-      return scenario === "expired" ? null : { id: "otp" };
+
+    t.mock.method(db.authToken, "findUnique", async ({ where }) => {
+      assert.equal(where.tokenHash, hashToken(rawToken));
+      return { id: "token", userId: user.id, type: "ACCOUNT_DELETION", usedAt: null, expiresAt: new Date(Date.now() + 60000) };
     });
+    t.mock.method(db.authToken, "deleteMany", async ({ where }) => {
+      assert.equal(where.tokenHash, hashToken(rawToken));
+      assert.equal(where.type, "ACCOUNT_DELETION");
+      assert.ok(where.usedAt === null);
+      assert.ok(where.expiresAt.gt instanceof Date);
+      calls.push("consume");
+      return { count: 1 };
+    });
+    t.mock.method(db.user, "findUnique", async () => user);
     t.mock.method(cloudinary.uploader, "destroy", async (id, options) => {
       assert.equal(id, "vendor_profiles/shop");
       assert.equal(options.invalidate, true);
@@ -55,37 +74,88 @@ for (const [scenario, status] of [
       return { result: scenario === "missing image" ? "not found" : "ok" };
     });
     t.mock.method(db, "$transaction", async (run) => run({
-      otpVerification: {
-        delete: ({where}) => { assert.equal(where.id, "otp"); calls.push("consume"); },
-        deleteMany: () => calls.push("clear"),
+      vendor: { count: async () => (scenario === "vendor" ? 1 : 0) },
+      vendorCustomers: {
+        count: async () => (scenario === "reviewer" ? 1 : 0),
+        updateMany: ({ where, data }) => {
+          assert.equal(where.customerId, user.id);
+          assert.equal(data.customerPhone, `deleted-${user.id}`);
+          calls.push("anonymize-links");
+        },
       },
-      user: { delete: ({where}) => { assert.equal(where.id, user.id); calls.push("user"); } },
+      subscriptionHistory: { count: async () => 0 },
+      authToken: { deleteMany: async () => { calls.push("clear-tokens"); } },
+      pushToken: { deleteMany: async () => { calls.push("clear-push"); } },
+      user: {
+        delete: ({ where }) => {
+          assert.equal(where.id, user.id);
+          calls.push("hard-delete");
+        },
+        update: ({ where, data }) => {
+          assert.equal(where.id, user.id);
+          assert.equal(data.name, "Deleted User");
+          assert.equal(data.phone, `deleted-${user.id}`);
+          assert.equal(data.email, null);
+          assert.equal(data.passwordHash, null);
+          assert.equal(data.emailVerified, false);
+          calls.push("anonymize");
+        },
+      },
     }));
-    const response = {
-      status(n) { this.code = n; return this; },
-      clearCookie() { calls.push("cookie"); },
-      json(body) { this.body = body; },
-    };
-    await deleteAccount({user}, response);
-    assert.equal(response.code, status);
-    assert.equal(response.body.success, status === 200);
+
+    const res = response();
+    await confirmAccountDeletionController({ body: { token: rawToken } }, res);
+    assert.equal(res.code, status);
+    assert.equal(res.body.success, status === 200);
+    if (status === 200) assert.equal(res.cookieName, "token");
     assert.deepEqual(calls, [
+      "consume",
       ...(hasImage ? ["image"] : []),
-      ...(status === 200 ? ["consume", "clear", "user", "cookie"] : []),
+      ...(status === 200 ? ["clear-tokens", "clear-push", ...(linked ? ["anonymize-links", "anonymize"] : ["hard-delete"])] : []),
     ]);
   });
 }
 
-test("reviewer verification requires an issued, unexpired OTP", async (t) => {
-  let row;
-  t.mock.method(db.otpVerification, "deleteMany", async () => { row = null; });
-  t.mock.method(db.otpVerification, "create", async ({data}) => { row = data; });
-  t.mock.method(db.otpVerification, "findFirst", async () => row);
-  t.mock.method(db.otpVerification, "update", async () => { row.isVerified = true; });
-  await assert.rejects(verifyOtp(customerPhone, customerCode, "LOGIN"), /Invalid OTP/);
-  await sendOtp(customerPhone, "LOGIN");
-  assert.equal(row.code, customerCode);
-  assert.ok(row.expiresAt > new Date());
-  await verifyOtp(customerPhone, row.code, "LOGIN");
-  assert.equal(row.isVerified, true);
+test("expired deletion token returns 410 without deleting anything", async (t) => {
+  t.mock.method(db.authToken, "findUnique", async () => ({
+    id: "token", userId: "user", type: "ACCOUNT_DELETION", usedAt: null, expiresAt: new Date(Date.now() - 1000),
+  }));
+  t.mock.method(db.authToken, "deleteMany", async () => ({ count: 1 }));
+  const res = response();
+  await confirmAccountDeletionController({ body: { token: rawToken } }, res);
+  assert.equal(res.code, 410);
+  assert.equal(res.body.code, "EXPIRED_TOKEN");
+  assert.equal(res.cookieName, undefined);
+});
+
+test("request deletion requires a verified email and sends a single-use Brevo link", async (t) => {
+  t.mock.method(db.user, "findUnique", async () => ({
+    id: "user", name: "Test User", email: "user@example.com", emailVerified: false,
+  }));
+  const unverified = response();
+  await requestAccountDeletionController({ user: { id: "user" } }, unverified);
+  assert.equal(unverified.code, 400);
+
+  t.mock.method(db.user, "findUnique", async () => ({
+    id: "user", name: "Test User", email: "user@example.com", emailVerified: true,
+  }));
+  t.mock.method(db.authToken, "deleteMany", async () => ({ count: 0 }));
+  t.mock.method(db.authToken, "create", async ({ data }) => {
+    assert.equal(data.userId, "user");
+    assert.equal(data.type, "ACCOUNT_DELETION");
+    assert.equal(data.tokenHash.length, 64);
+  });
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return { ok: true };
+  });
+
+  const res = response();
+  await requestAccountDeletionController({ user: { id: "user" } }, res);
+  assert.equal(res.code, 200);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].subject, "Confirm deletion of your OAaGaya account");
+  assert.ok(sent[0].htmlContent.includes("https://api.example.com/auth/app-link/confirm-account-deletion?token="));
+  assert.equal(sent[0].sender.email, "sender@example.com");
 });

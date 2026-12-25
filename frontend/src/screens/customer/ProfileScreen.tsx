@@ -11,7 +11,7 @@ import { COLORS, SHADOWS } from '../../theme/tokens';
 const ProfileScreen = () => {
   const { width, isTablet, isLargeTablet, isSmallDevice, gutter, maxWidth, rf, ms, columns } = useResponsive();
   void isLargeTablet; void isSmallDevice; void columns; void maxWidth;
-  const { logout, user, authUser, updateProfile, sendOtp } = useAuthStore();
+  const { logout, user, authUser, updateProfile, requestAccountDeletion } = useAuthStore();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
 
@@ -116,25 +116,32 @@ const ProfileScreen = () => {
   };
 
   const handleDeleteAccount = () => {
-    if (!user?.phone) {
-      Alert.alert('Error', 'Phone number not found. Please re-login and try again.');
+    if (!user?.emailVerified) {
+      Alert.alert(
+        'Verify your email first',
+        'A verified email address is required to confirm account deletion.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Verify Email', onPress: () => navigation.navigate('EmailVerification') },
+        ]
+      );
       return;
     }
     Alert.alert(
       'Delete account?',
-      'This permanently deletes your account and data. An OTP will be sent to your phone to confirm.',
+      'We will email you a confirmation link. Opening that link permanently deletes your account and data.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Send OTP',
+          text: 'Send confirmation email',
           style: 'destructive',
           onPress: async () => {
             setDeleting(true);
             try {
-              await sendOtp(user.phone, 'DELETE_ACCOUNT');
-              navigation.navigate('OtpVerification', { phone: user.phone, purpose: 'DELETE_ACCOUNT' });
+              const res = await requestAccountDeletion();
+              Alert.alert('Check Your Email', res?.message ?? 'Open the link in your email to permanently delete your account.');
             } catch (error: any) {
-              Alert.alert('Could not send OTP', error?.message ?? 'Please try again.');
+              Alert.alert('Could not send confirmation email', error?.message ?? 'Please try again.');
             } finally {
               setDeleting(false);
             }
@@ -153,9 +160,10 @@ const ProfileScreen = () => {
     );
   }
 
-  const infoRows: { icon: 'user' | 'phone' | 'map-pin'; label: string; value?: string }[] = [
+  const infoRows: { icon: 'user' | 'phone' | 'mail' | 'map-pin'; label: string; value?: string }[] = [
     { icon: 'user', label: 'Role', value: user?.role },
     { icon: 'phone', label: 'Phone', value: user?.phone },
+    { icon: 'mail', label: 'Email', value: user?.email || 'Not provided' },
     { icon: 'map-pin', label: 'Address', value: user?.address }
   ];
 
@@ -210,6 +218,17 @@ const ProfileScreen = () => {
             </View>
           ))}
         </View>
+
+        {!user?.emailVerified ? (
+          <TouchableOpacity
+            style={styles.verifyButton}
+            onPress={() => navigation.navigate('EmailVerification')}
+            activeOpacity={0.85}
+          >
+            <Feather name="mail" size={16} color={COLORS.primary} />
+            <Text style={styles.verifyButtonText}>Verify your email</Text>
+          </TouchableOpacity>
+        ) : null}
 
         <TouchableOpacity
           style={styles.logoutButton}
@@ -412,6 +431,17 @@ const styles = StyleSheet.create({
   infoLabel: { fontSize: 12, color: '#6B7280', fontWeight: '600', marginBottom: 2 },
   infoValue: { fontSize: 15, color: '#0F172A', fontWeight: '600' },
 
+  verifyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: 14,
+    paddingVertical: 14,
+    marginBottom: 14,
+  },
+  verifyButtonText: { color: COLORS.primary, fontWeight: '700', fontSize: 15 },
   logoutButton: {
     backgroundColor: '#FEF2F2',
     borderWidth: 1,

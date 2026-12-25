@@ -8,7 +8,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import HomeScreen from "../screens/customer/HomeScreen";
 import RequestsScreen from "../screens/customer/RequestsScreen";
 import ProfileScreen from "../screens/customer/ProfileScreen";
-import OtpVerificationScreen from '../screens/auth/OtpVerificationScreen';
+import EmailVerificationScreen from '../screens/auth/EmailVerificationScreen';
 import { VendorScreen } from '../screens/customer/VendorScreen';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import MySubscriptionsScreen from '../screens/customer/MySubscriptionsScreen';
@@ -41,7 +41,7 @@ function ProfileStack() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="ProfileMain" component={ProfileScreen} />
-      <Stack.Screen name="OtpVerification" component={OtpVerificationScreen} />
+      <Stack.Screen name="EmailVerification" component={EmailVerificationScreen} />
     </Stack.Navigator>
   )
 }

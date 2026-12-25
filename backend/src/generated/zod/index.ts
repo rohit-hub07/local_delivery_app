@@ -5,6 +5,50 @@ import { Prisma } from '@prisma/client';
 // HELPER FUNCTIONS
 /////////////////////////////////////////
 
+// JSON
+//------------------------------------------------------
+
+export type NullableJsonInput = Prisma.JsonValue | null | 'JsonNull' | 'DbNull' | Prisma.NullTypes.DbNull | Prisma.NullTypes.JsonNull;
+
+export const transformJsonNull = (v?: NullableJsonInput) => {
+  if (!v || v === 'DbNull') return Prisma.NullTypes.DbNull;
+  if (v === 'JsonNull') return Prisma.NullTypes.JsonNull;
+  return v;
+};
+
+export const JsonValueSchema: z.ZodType<Prisma.JsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.literal(null),
+    z.record(z.string(), z.lazy(() => JsonValueSchema.optional())),
+    z.array(z.lazy(() => JsonValueSchema)),
+  ])
+);
+
+export type JsonValueType = z.infer<typeof JsonValueSchema>;
+
+export const NullableJsonValue = z
+  .union([JsonValueSchema, z.literal('DbNull'), z.literal('JsonNull')])
+  .nullable()
+  .transform((v) => transformJsonNull(v));
+
+export type NullableJsonValueType = z.infer<typeof NullableJsonValue>;
+
+export const InputJsonValueSchema: z.ZodType<Prisma.InputJsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.object({ toJSON: z.any() }),
+    z.record(z.string(), z.lazy(() => z.union([InputJsonValueSchema, z.literal(null)]))),
+    z.array(z.lazy(() => z.union([InputJsonValueSchema, z.literal(null)]))),
+  ])
+);
+
+export type InputJsonValueType = z.infer<typeof InputJsonValueSchema>;
+
 // DECIMAL
 //------------------------------------------------------
 
@@ -33,7 +77,9 @@ export const isValidDecimalInput =
 
 export const TransactionIsolationLevelSchema = z.enum(['ReadUncommitted','ReadCommitted','RepeatableRead','Serializable']);
 
-export const UserScalarFieldEnumSchema = z.enum(['id','name','phone','address','role','createdAt','updatedAt']);
+export const UserScalarFieldEnumSchema = z.enum(['id','name','phone','email','passwordHash','emailVerified','address','role','createdAt','updatedAt']);
+
+export const AuthTokenScalarFieldEnumSchema = z.enum(['id','tokenHash','userId','type','payload','pendingEmail','pendingPhone','expiresAt','usedAt','createdAt','updatedAt']);
 
 export const VendorScalarFieldEnumSchema = z.enum(['id','userId','businessName','businessPhone','image','createdAt','updatedAt']);
 
@@ -57,9 +103,13 @@ export const OtpVerificationScalarFieldEnumSchema = z.enum(['id','code','phone',
 
 export const SortOrderSchema = z.enum(['asc','desc']);
 
+export const NullableJsonNullValueInputSchema: z.ZodType<Prisma.NullableJsonNullValueInput> = z.enum(['DbNull','JsonNull',]).transform((value) => value === 'JsonNull' ? Prisma.JsonNull : value === 'DbNull' ? Prisma.DbNull : value);
+
 export const QueryModeSchema = z.enum(['default','insensitive']);
 
 export const NullsOrderSchema = z.enum(['first','last']);
+
+export const JsonNullValueFilterSchema: z.ZodType<Prisma.JsonNullValueFilter> = z.enum(['DbNull','JsonNull','AnyNull',]).transform((value) => value === 'JsonNull' ? Prisma.JsonNull : value === 'DbNull' ? Prisma.DbNull : value === 'AnyNull' ? Prisma.AnyNull : value);
 
 export const RoleSchema = z.enum(['CUSTOMER','VENDOR']);
 
@@ -85,9 +135,13 @@ export const SubscriptionStatusSchema = z.enum(['ACTIVE','STOPPED']);
 
 export type SubscriptionStatusType = `${z.infer<typeof SubscriptionStatusSchema>}`
 
-export const OtpPurposeSchema = z.enum(['SIGNUP','LOGIN','CHANGE_PHONE','DELETE_ACCOUNT']);
+export const OtpPurposeSchema = z.enum(['CHANGE_PHONE']);
 
 export type OtpPurposeType = `${z.infer<typeof OtpPurposeSchema>}`
+
+export const TokenTypeSchema = z.enum(['EMAIL_VERIFICATION','PASSWORD_RESET','ACCOUNT_DELETION']);
+
+export type TokenTypeType = `${z.infer<typeof TokenTypeSchema>}`
 
 /////////////////////////////////////////
 // MODELS
@@ -102,12 +156,39 @@ export const UserSchema = z.object({
   id: z.uuid(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).nullable(),
+  passwordHash: z.string().nullable(),
+  emailVerified: z.boolean(),
   address: z.string(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 })
 
 export type User = z.infer<typeof UserSchema>
+
+/////////////////////////////////////////
+// AUTH TOKEN SCHEMA
+/////////////////////////////////////////
+
+/**
+ * Single-use, expiring authentication tokens. Only the SHA-256 hash of the
+ * raw token is stored; the raw token is emailed to the user and never saved.
+ */
+export const AuthTokenSchema = z.object({
+  type: TokenTypeSchema,
+  id: z.uuid(),
+  tokenHash: z.string(),
+  userId: z.string().nullable(),
+  payload: JsonValueSchema.nullable(),
+  pendingEmail: z.string().nullable(),
+  pendingPhone: z.string().nullable(),
+  expiresAt: z.coerce.date(),
+  usedAt: z.coerce.date().nullable(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+})
+
+export type AuthToken = z.infer<typeof AuthTokenSchema>
 
 /////////////////////////////////////////
 // VENDOR SCHEMA
@@ -354,6 +435,7 @@ export const UserIncludeSchema: z.ZodType<Prisma.UserInclude> = z.object({
   vendor: z.union([z.boolean(),z.lazy(() => VendorArgsSchema)]).optional(),
   vendorcustomers: z.union([z.boolean(),z.lazy(() => VendorCustomersFindManyArgsSchema)]).optional(),
   pushToken: z.union([z.boolean(),z.lazy(() => PushTokenFindManyArgsSchema)]).optional(),
+  authTokens: z.union([z.boolean(),z.lazy(() => AuthTokenFindManyArgsSchema)]).optional(),
   _count: z.union([z.boolean(),z.lazy(() => UserCountOutputTypeArgsSchema)]).optional(),
 }).strict();
 
@@ -369,12 +451,16 @@ export const UserCountOutputTypeArgsSchema: z.ZodType<Prisma.UserCountOutputType
 export const UserCountOutputTypeSelectSchema: z.ZodType<Prisma.UserCountOutputTypeSelect> = z.object({
   vendorcustomers: z.boolean().optional(),
   pushToken: z.boolean().optional(),
+  authTokens: z.boolean().optional(),
 }).strict();
 
 export const UserSelectSchema: z.ZodType<Prisma.UserSelect> = z.object({
   id: z.boolean().optional(),
   name: z.boolean().optional(),
   phone: z.boolean().optional(),
+  email: z.boolean().optional(),
+  passwordHash: z.boolean().optional(),
+  emailVerified: z.boolean().optional(),
   address: z.boolean().optional(),
   role: z.boolean().optional(),
   createdAt: z.boolean().optional(),
@@ -382,7 +468,35 @@ export const UserSelectSchema: z.ZodType<Prisma.UserSelect> = z.object({
   vendor: z.union([z.boolean(),z.lazy(() => VendorArgsSchema)]).optional(),
   vendorcustomers: z.union([z.boolean(),z.lazy(() => VendorCustomersFindManyArgsSchema)]).optional(),
   pushToken: z.union([z.boolean(),z.lazy(() => PushTokenFindManyArgsSchema)]).optional(),
+  authTokens: z.union([z.boolean(),z.lazy(() => AuthTokenFindManyArgsSchema)]).optional(),
   _count: z.union([z.boolean(),z.lazy(() => UserCountOutputTypeArgsSchema)]).optional(),
+}).strict()
+
+// AUTH TOKEN
+//------------------------------------------------------
+
+export const AuthTokenIncludeSchema: z.ZodType<Prisma.AuthTokenInclude> = z.object({
+  user: z.union([z.boolean(),z.lazy(() => UserArgsSchema)]).optional(),
+}).strict();
+
+export const AuthTokenArgsSchema: z.ZodType<Prisma.AuthTokenDefaultArgs> = z.object({
+  select: z.lazy(() => AuthTokenSelectSchema).optional(),
+  include: z.lazy(() => AuthTokenIncludeSchema).optional(),
+}).strict();
+
+export const AuthTokenSelectSchema: z.ZodType<Prisma.AuthTokenSelect> = z.object({
+  id: z.boolean().optional(),
+  tokenHash: z.boolean().optional(),
+  userId: z.boolean().optional(),
+  type: z.boolean().optional(),
+  payload: z.boolean().optional(),
+  pendingEmail: z.boolean().optional(),
+  pendingPhone: z.boolean().optional(),
+  expiresAt: z.boolean().optional(),
+  usedAt: z.boolean().optional(),
+  createdAt: z.boolean().optional(),
+  updatedAt: z.boolean().optional(),
+  user: z.union([z.boolean(),z.lazy(() => UserArgsSchema)]).optional(),
 }).strict()
 
 // VENDOR
@@ -703,6 +817,9 @@ export const UserWhereInputSchema: z.ZodType<Prisma.UserWhereInput> = z.strictOb
   id: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
   name: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
   phone: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
+  email: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  passwordHash: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  emailVerified: z.union([ z.lazy(() => BoolFilterSchema), z.boolean() ]).optional(),
   address: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
   role: z.union([ z.lazy(() => EnumRoleFilterSchema), z.lazy(() => RoleSchema) ]).optional(),
   createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
@@ -710,12 +827,16 @@ export const UserWhereInputSchema: z.ZodType<Prisma.UserWhereInput> = z.strictOb
   vendor: z.union([ z.lazy(() => VendorNullableScalarRelationFilterSchema), z.lazy(() => VendorWhereInputSchema) ]).optional().nullable(),
   vendorcustomers: z.lazy(() => VendorCustomersListRelationFilterSchema).optional(),
   pushToken: z.lazy(() => PushTokenListRelationFilterSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenListRelationFilterSchema).optional(),
 });
 
 export const UserOrderByWithRelationInputSchema: z.ZodType<Prisma.UserOrderByWithRelationInput> = z.strictObject({
   id: z.lazy(() => SortOrderSchema).optional(),
   name: z.lazy(() => SortOrderSchema).optional(),
   phone: z.lazy(() => SortOrderSchema).optional(),
+  email: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  passwordHash: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  emailVerified: z.lazy(() => SortOrderSchema).optional(),
   address: z.lazy(() => SortOrderSchema).optional(),
   role: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
@@ -723,27 +844,47 @@ export const UserOrderByWithRelationInputSchema: z.ZodType<Prisma.UserOrderByWit
   vendor: z.lazy(() => VendorOrderByWithRelationInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersOrderByRelationAggregateInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenOrderByRelationAggregateInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenOrderByRelationAggregateInputSchema).optional(),
 });
 
 export const UserWhereUniqueInputSchema: z.ZodType<Prisma.UserWhereUniqueInput> = z.union([
   z.object({
     id: z.uuid(),
     phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+    email: z.email({ message: "Invalid email address" }),
+  }),
+  z.object({
+    id: z.uuid(),
+    phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  }),
+  z.object({
+    id: z.uuid(),
+    email: z.email({ message: "Invalid email address" }),
   }),
   z.object({
     id: z.uuid(),
   }),
   z.object({
     phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+    email: z.email({ message: "Invalid email address" }),
+  }),
+  z.object({
+    phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  }),
+  z.object({
+    email: z.email({ message: "Invalid email address" }),
   }),
 ])
 .and(z.strictObject({
   id: z.uuid().optional(),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }).optional(),
+  email: z.email({ message: "Invalid email address" }).optional(),
   AND: z.union([ z.lazy(() => UserWhereInputSchema), z.lazy(() => UserWhereInputSchema).array() ]).optional(),
   OR: z.lazy(() => UserWhereInputSchema).array().optional(),
   NOT: z.union([ z.lazy(() => UserWhereInputSchema), z.lazy(() => UserWhereInputSchema).array() ]).optional(),
   name: z.union([ z.lazy(() => StringFilterSchema), z.string().min(2, { message: "Name must be at least 2 characters long" }) ]).optional(),
+  passwordHash: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  emailVerified: z.union([ z.lazy(() => BoolFilterSchema), z.boolean() ]).optional(),
   address: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
   role: z.union([ z.lazy(() => EnumRoleFilterSchema), z.lazy(() => RoleSchema) ]).optional(),
   createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
@@ -751,12 +892,16 @@ export const UserWhereUniqueInputSchema: z.ZodType<Prisma.UserWhereUniqueInput> 
   vendor: z.union([ z.lazy(() => VendorNullableScalarRelationFilterSchema), z.lazy(() => VendorWhereInputSchema) ]).optional().nullable(),
   vendorcustomers: z.lazy(() => VendorCustomersListRelationFilterSchema).optional(),
   pushToken: z.lazy(() => PushTokenListRelationFilterSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenListRelationFilterSchema).optional(),
 }));
 
 export const UserOrderByWithAggregationInputSchema: z.ZodType<Prisma.UserOrderByWithAggregationInput> = z.strictObject({
   id: z.lazy(() => SortOrderSchema).optional(),
   name: z.lazy(() => SortOrderSchema).optional(),
   phone: z.lazy(() => SortOrderSchema).optional(),
+  email: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  passwordHash: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  emailVerified: z.lazy(() => SortOrderSchema).optional(),
   address: z.lazy(() => SortOrderSchema).optional(),
   role: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
@@ -773,8 +918,108 @@ export const UserScalarWhereWithAggregatesInputSchema: z.ZodType<Prisma.UserScal
   id: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
   name: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
   phone: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
+  email: z.union([ z.lazy(() => StringNullableWithAggregatesFilterSchema), z.string() ]).optional().nullable(),
+  passwordHash: z.union([ z.lazy(() => StringNullableWithAggregatesFilterSchema), z.string() ]).optional().nullable(),
+  emailVerified: z.union([ z.lazy(() => BoolWithAggregatesFilterSchema), z.boolean() ]).optional(),
   address: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
   role: z.union([ z.lazy(() => EnumRoleWithAggregatesFilterSchema), z.lazy(() => RoleSchema) ]).optional(),
+  createdAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
+  updatedAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
+});
+
+export const AuthTokenWhereInputSchema: z.ZodType<Prisma.AuthTokenWhereInput> = z.strictObject({
+  AND: z.union([ z.lazy(() => AuthTokenWhereInputSchema), z.lazy(() => AuthTokenWhereInputSchema).array() ]).optional(),
+  OR: z.lazy(() => AuthTokenWhereInputSchema).array().optional(),
+  NOT: z.union([ z.lazy(() => AuthTokenWhereInputSchema), z.lazy(() => AuthTokenWhereInputSchema).array() ]).optional(),
+  id: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
+  tokenHash: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
+  userId: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  type: z.union([ z.lazy(() => EnumTokenTypeFilterSchema), z.lazy(() => TokenTypeSchema) ]).optional(),
+  payload: z.lazy(() => JsonNullableFilterSchema).optional(),
+  pendingEmail: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  pendingPhone: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  expiresAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  usedAt: z.union([ z.lazy(() => DateTimeNullableFilterSchema), z.coerce.date() ]).optional().nullable(),
+  createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  updatedAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  user: z.union([ z.lazy(() => UserNullableScalarRelationFilterSchema), z.lazy(() => UserWhereInputSchema) ]).optional().nullable(),
+});
+
+export const AuthTokenOrderByWithRelationInputSchema: z.ZodType<Prisma.AuthTokenOrderByWithRelationInput> = z.strictObject({
+  id: z.lazy(() => SortOrderSchema).optional(),
+  tokenHash: z.lazy(() => SortOrderSchema).optional(),
+  userId: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  type: z.lazy(() => SortOrderSchema).optional(),
+  payload: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  pendingEmail: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  pendingPhone: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  expiresAt: z.lazy(() => SortOrderSchema).optional(),
+  usedAt: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  createdAt: z.lazy(() => SortOrderSchema).optional(),
+  updatedAt: z.lazy(() => SortOrderSchema).optional(),
+  user: z.lazy(() => UserOrderByWithRelationInputSchema).optional(),
+});
+
+export const AuthTokenWhereUniqueInputSchema: z.ZodType<Prisma.AuthTokenWhereUniqueInput> = z.union([
+  z.object({
+    id: z.uuid(),
+    tokenHash: z.string(),
+  }),
+  z.object({
+    id: z.uuid(),
+  }),
+  z.object({
+    tokenHash: z.string(),
+  }),
+])
+.and(z.strictObject({
+  id: z.uuid().optional(),
+  tokenHash: z.string().optional(),
+  AND: z.union([ z.lazy(() => AuthTokenWhereInputSchema), z.lazy(() => AuthTokenWhereInputSchema).array() ]).optional(),
+  OR: z.lazy(() => AuthTokenWhereInputSchema).array().optional(),
+  NOT: z.union([ z.lazy(() => AuthTokenWhereInputSchema), z.lazy(() => AuthTokenWhereInputSchema).array() ]).optional(),
+  userId: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  type: z.union([ z.lazy(() => EnumTokenTypeFilterSchema), z.lazy(() => TokenTypeSchema) ]).optional(),
+  payload: z.lazy(() => JsonNullableFilterSchema).optional(),
+  pendingEmail: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  pendingPhone: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  expiresAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  usedAt: z.union([ z.lazy(() => DateTimeNullableFilterSchema), z.coerce.date() ]).optional().nullable(),
+  createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  updatedAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  user: z.union([ z.lazy(() => UserNullableScalarRelationFilterSchema), z.lazy(() => UserWhereInputSchema) ]).optional().nullable(),
+}));
+
+export const AuthTokenOrderByWithAggregationInputSchema: z.ZodType<Prisma.AuthTokenOrderByWithAggregationInput> = z.strictObject({
+  id: z.lazy(() => SortOrderSchema).optional(),
+  tokenHash: z.lazy(() => SortOrderSchema).optional(),
+  userId: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  type: z.lazy(() => SortOrderSchema).optional(),
+  payload: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  pendingEmail: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  pendingPhone: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  expiresAt: z.lazy(() => SortOrderSchema).optional(),
+  usedAt: z.union([ z.lazy(() => SortOrderSchema), z.lazy(() => SortOrderInputSchema) ]).optional(),
+  createdAt: z.lazy(() => SortOrderSchema).optional(),
+  updatedAt: z.lazy(() => SortOrderSchema).optional(),
+  _count: z.lazy(() => AuthTokenCountOrderByAggregateInputSchema).optional(),
+  _max: z.lazy(() => AuthTokenMaxOrderByAggregateInputSchema).optional(),
+  _min: z.lazy(() => AuthTokenMinOrderByAggregateInputSchema).optional(),
+});
+
+export const AuthTokenScalarWhereWithAggregatesInputSchema: z.ZodType<Prisma.AuthTokenScalarWhereWithAggregatesInput> = z.strictObject({
+  AND: z.union([ z.lazy(() => AuthTokenScalarWhereWithAggregatesInputSchema), z.lazy(() => AuthTokenScalarWhereWithAggregatesInputSchema).array() ]).optional(),
+  OR: z.lazy(() => AuthTokenScalarWhereWithAggregatesInputSchema).array().optional(),
+  NOT: z.union([ z.lazy(() => AuthTokenScalarWhereWithAggregatesInputSchema), z.lazy(() => AuthTokenScalarWhereWithAggregatesInputSchema).array() ]).optional(),
+  id: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
+  tokenHash: z.union([ z.lazy(() => StringWithAggregatesFilterSchema), z.string() ]).optional(),
+  userId: z.union([ z.lazy(() => StringNullableWithAggregatesFilterSchema), z.string() ]).optional().nullable(),
+  type: z.union([ z.lazy(() => EnumTokenTypeWithAggregatesFilterSchema), z.lazy(() => TokenTypeSchema) ]).optional(),
+  payload: z.lazy(() => JsonNullableWithAggregatesFilterSchema).optional(),
+  pendingEmail: z.union([ z.lazy(() => StringNullableWithAggregatesFilterSchema), z.string() ]).optional().nullable(),
+  pendingPhone: z.union([ z.lazy(() => StringNullableWithAggregatesFilterSchema), z.string() ]).optional().nullable(),
+  expiresAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
+  usedAt: z.union([ z.lazy(() => DateTimeNullableWithAggregatesFilterSchema), z.coerce.date() ]).optional().nullable(),
   createdAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
   updatedAt: z.union([ z.lazy(() => DateTimeWithAggregatesFilterSchema), z.coerce.date() ]).optional(),
 });
@@ -1622,6 +1867,9 @@ export const UserCreateInputSchema: z.ZodType<Prisma.UserCreateInput> = z.strict
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
@@ -1629,12 +1877,16 @@ export const UserCreateInputSchema: z.ZodType<Prisma.UserCreateInput> = z.strict
   vendor: z.lazy(() => VendorCreateNestedOneWithoutUserInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersCreateNestedManyWithoutUserInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserUncheckedCreateInputSchema: z.ZodType<Prisma.UserUncheckedCreateInput> = z.strictObject({
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
@@ -1642,12 +1894,16 @@ export const UserUncheckedCreateInputSchema: z.ZodType<Prisma.UserUncheckedCreat
   vendor: z.lazy(() => VendorUncheckedCreateNestedOneWithoutUserInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserUpdateInputSchema: z.ZodType<Prisma.UserUpdateInput> = z.strictObject({
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
@@ -1655,12 +1911,16 @@ export const UserUpdateInputSchema: z.ZodType<Prisma.UserUpdateInput> = z.strict
   vendor: z.lazy(() => VendorUpdateOneWithoutUserNestedInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUpdateManyWithoutUserNestedInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const UserUncheckedUpdateInputSchema: z.ZodType<Prisma.UserUncheckedUpdateInput> = z.strictObject({
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
@@ -1668,12 +1928,16 @@ export const UserUncheckedUpdateInputSchema: z.ZodType<Prisma.UserUncheckedUpdat
   vendor: z.lazy(() => VendorUncheckedUpdateOneWithoutUserNestedInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const UserCreateManyInputSchema: z.ZodType<Prisma.UserCreateManyInput> = z.strictObject({
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
@@ -1684,6 +1948,9 @@ export const UserUpdateManyMutationInputSchema: z.ZodType<Prisma.UserUpdateManyM
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
@@ -1694,8 +1961,108 @@ export const UserUncheckedUpdateManyInputSchema: z.ZodType<Prisma.UserUncheckedU
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+});
+
+export const AuthTokenCreateInputSchema: z.ZodType<Prisma.AuthTokenCreateInput> = z.strictObject({
+  id: z.uuid().optional(),
+  tokenHash: z.string(),
+  type: z.lazy(() => TokenTypeSchema),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.string().optional().nullable(),
+  pendingPhone: z.string().optional().nullable(),
+  expiresAt: z.coerce.date(),
+  usedAt: z.coerce.date().optional().nullable(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
+  user: z.lazy(() => UserCreateNestedOneWithoutAuthTokensInputSchema).optional(),
+});
+
+export const AuthTokenUncheckedCreateInputSchema: z.ZodType<Prisma.AuthTokenUncheckedCreateInput> = z.strictObject({
+  id: z.uuid().optional(),
+  tokenHash: z.string(),
+  userId: z.string().optional().nullable(),
+  type: z.lazy(() => TokenTypeSchema),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.string().optional().nullable(),
+  pendingPhone: z.string().optional().nullable(),
+  expiresAt: z.coerce.date(),
+  usedAt: z.coerce.date().optional().nullable(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
+});
+
+export const AuthTokenUpdateInputSchema: z.ZodType<Prisma.AuthTokenUpdateInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  tokenHash: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  type: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => EnumTokenTypeFieldUpdateOperationsInputSchema) ]).optional(),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  pendingPhone: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  usedAt: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  user: z.lazy(() => UserUpdateOneWithoutAuthTokensNestedInputSchema).optional(),
+});
+
+export const AuthTokenUncheckedUpdateInputSchema: z.ZodType<Prisma.AuthTokenUncheckedUpdateInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  tokenHash: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  userId: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  type: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => EnumTokenTypeFieldUpdateOperationsInputSchema) ]).optional(),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  pendingPhone: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  usedAt: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+});
+
+export const AuthTokenCreateManyInputSchema: z.ZodType<Prisma.AuthTokenCreateManyInput> = z.strictObject({
+  id: z.uuid().optional(),
+  tokenHash: z.string(),
+  userId: z.string().optional().nullable(),
+  type: z.lazy(() => TokenTypeSchema),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.string().optional().nullable(),
+  pendingPhone: z.string().optional().nullable(),
+  expiresAt: z.coerce.date(),
+  usedAt: z.coerce.date().optional().nullable(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
+});
+
+export const AuthTokenUpdateManyMutationInputSchema: z.ZodType<Prisma.AuthTokenUpdateManyMutationInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  tokenHash: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  type: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => EnumTokenTypeFieldUpdateOperationsInputSchema) ]).optional(),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  pendingPhone: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  usedAt: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+});
+
+export const AuthTokenUncheckedUpdateManyInputSchema: z.ZodType<Prisma.AuthTokenUncheckedUpdateManyInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  tokenHash: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  userId: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  type: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => EnumTokenTypeFieldUpdateOperationsInputSchema) ]).optional(),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  pendingPhone: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  usedAt: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
 });
@@ -2526,6 +2893,26 @@ export const StringFilterSchema: z.ZodType<Prisma.StringFilter> = z.strictObject
   not: z.union([ z.string(),z.lazy(() => NestedStringFilterSchema) ]).optional(),
 });
 
+export const StringNullableFilterSchema: z.ZodType<Prisma.StringNullableFilter> = z.strictObject({
+  equals: z.string().optional().nullable(),
+  in: z.string().array().optional().nullable(),
+  notIn: z.string().array().optional().nullable(),
+  lt: z.string().optional(),
+  lte: z.string().optional(),
+  gt: z.string().optional(),
+  gte: z.string().optional(),
+  contains: z.string().optional(),
+  startsWith: z.string().optional(),
+  endsWith: z.string().optional(),
+  mode: z.lazy(() => QueryModeSchema).optional(),
+  not: z.union([ z.string(),z.lazy(() => NestedStringNullableFilterSchema) ]).optional().nullable(),
+});
+
+export const BoolFilterSchema: z.ZodType<Prisma.BoolFilter> = z.strictObject({
+  equals: z.boolean().optional(),
+  not: z.union([ z.boolean(),z.lazy(() => NestedBoolFilterSchema) ]).optional(),
+});
+
 export const EnumRoleFilterSchema: z.ZodType<Prisma.EnumRoleFilter> = z.strictObject({
   equals: z.lazy(() => RoleSchema).optional(),
   in: z.lazy(() => RoleSchema).array().optional(),
@@ -2561,6 +2948,17 @@ export const PushTokenListRelationFilterSchema: z.ZodType<Prisma.PushTokenListRe
   none: z.lazy(() => PushTokenWhereInputSchema).optional(),
 });
 
+export const AuthTokenListRelationFilterSchema: z.ZodType<Prisma.AuthTokenListRelationFilter> = z.strictObject({
+  every: z.lazy(() => AuthTokenWhereInputSchema).optional(),
+  some: z.lazy(() => AuthTokenWhereInputSchema).optional(),
+  none: z.lazy(() => AuthTokenWhereInputSchema).optional(),
+});
+
+export const SortOrderInputSchema: z.ZodType<Prisma.SortOrderInput> = z.strictObject({
+  sort: z.lazy(() => SortOrderSchema),
+  nulls: z.lazy(() => NullsOrderSchema).optional(),
+});
+
 export const VendorCustomersOrderByRelationAggregateInputSchema: z.ZodType<Prisma.VendorCustomersOrderByRelationAggregateInput> = z.strictObject({
   _count: z.lazy(() => SortOrderSchema).optional(),
 });
@@ -2569,10 +2967,17 @@ export const PushTokenOrderByRelationAggregateInputSchema: z.ZodType<Prisma.Push
   _count: z.lazy(() => SortOrderSchema).optional(),
 });
 
+export const AuthTokenOrderByRelationAggregateInputSchema: z.ZodType<Prisma.AuthTokenOrderByRelationAggregateInput> = z.strictObject({
+  _count: z.lazy(() => SortOrderSchema).optional(),
+});
+
 export const UserCountOrderByAggregateInputSchema: z.ZodType<Prisma.UserCountOrderByAggregateInput> = z.strictObject({
   id: z.lazy(() => SortOrderSchema).optional(),
   name: z.lazy(() => SortOrderSchema).optional(),
   phone: z.lazy(() => SortOrderSchema).optional(),
+  email: z.lazy(() => SortOrderSchema).optional(),
+  passwordHash: z.lazy(() => SortOrderSchema).optional(),
+  emailVerified: z.lazy(() => SortOrderSchema).optional(),
   address: z.lazy(() => SortOrderSchema).optional(),
   role: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
@@ -2583,6 +2988,9 @@ export const UserMaxOrderByAggregateInputSchema: z.ZodType<Prisma.UserMaxOrderBy
   id: z.lazy(() => SortOrderSchema).optional(),
   name: z.lazy(() => SortOrderSchema).optional(),
   phone: z.lazy(() => SortOrderSchema).optional(),
+  email: z.lazy(() => SortOrderSchema).optional(),
+  passwordHash: z.lazy(() => SortOrderSchema).optional(),
+  emailVerified: z.lazy(() => SortOrderSchema).optional(),
   address: z.lazy(() => SortOrderSchema).optional(),
   role: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
@@ -2593,6 +3001,9 @@ export const UserMinOrderByAggregateInputSchema: z.ZodType<Prisma.UserMinOrderBy
   id: z.lazy(() => SortOrderSchema).optional(),
   name: z.lazy(() => SortOrderSchema).optional(),
   phone: z.lazy(() => SortOrderSchema).optional(),
+  email: z.lazy(() => SortOrderSchema).optional(),
+  passwordHash: z.lazy(() => SortOrderSchema).optional(),
+  emailVerified: z.lazy(() => SortOrderSchema).optional(),
   address: z.lazy(() => SortOrderSchema).optional(),
   role: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
@@ -2615,6 +3026,32 @@ export const StringWithAggregatesFilterSchema: z.ZodType<Prisma.StringWithAggreg
   _count: z.lazy(() => NestedIntFilterSchema).optional(),
   _min: z.lazy(() => NestedStringFilterSchema).optional(),
   _max: z.lazy(() => NestedStringFilterSchema).optional(),
+});
+
+export const StringNullableWithAggregatesFilterSchema: z.ZodType<Prisma.StringNullableWithAggregatesFilter> = z.strictObject({
+  equals: z.string().optional().nullable(),
+  in: z.string().array().optional().nullable(),
+  notIn: z.string().array().optional().nullable(),
+  lt: z.string().optional(),
+  lte: z.string().optional(),
+  gt: z.string().optional(),
+  gte: z.string().optional(),
+  contains: z.string().optional(),
+  startsWith: z.string().optional(),
+  endsWith: z.string().optional(),
+  mode: z.lazy(() => QueryModeSchema).optional(),
+  not: z.union([ z.string(),z.lazy(() => NestedStringNullableWithAggregatesFilterSchema) ]).optional().nullable(),
+  _count: z.lazy(() => NestedIntNullableFilterSchema).optional(),
+  _min: z.lazy(() => NestedStringNullableFilterSchema).optional(),
+  _max: z.lazy(() => NestedStringNullableFilterSchema).optional(),
+});
+
+export const BoolWithAggregatesFilterSchema: z.ZodType<Prisma.BoolWithAggregatesFilter> = z.strictObject({
+  equals: z.boolean().optional(),
+  not: z.union([ z.boolean(),z.lazy(() => NestedBoolWithAggregatesFilterSchema) ]).optional(),
+  _count: z.lazy(() => NestedIntFilterSchema).optional(),
+  _min: z.lazy(() => NestedBoolFilterSchema).optional(),
+  _max: z.lazy(() => NestedBoolFilterSchema).optional(),
 });
 
 export const EnumRoleWithAggregatesFilterSchema: z.ZodType<Prisma.EnumRoleWithAggregatesFilter> = z.strictObject({
@@ -2641,19 +3078,128 @@ export const DateTimeWithAggregatesFilterSchema: z.ZodType<Prisma.DateTimeWithAg
   _max: z.lazy(() => NestedDateTimeFilterSchema).optional(),
 });
 
-export const StringNullableFilterSchema: z.ZodType<Prisma.StringNullableFilter> = z.strictObject({
-  equals: z.string().optional().nullable(),
-  in: z.string().array().optional().nullable(),
-  notIn: z.string().array().optional().nullable(),
-  lt: z.string().optional(),
-  lte: z.string().optional(),
-  gt: z.string().optional(),
-  gte: z.string().optional(),
-  contains: z.string().optional(),
-  startsWith: z.string().optional(),
-  endsWith: z.string().optional(),
+export const EnumTokenTypeFilterSchema: z.ZodType<Prisma.EnumTokenTypeFilter> = z.strictObject({
+  equals: z.lazy(() => TokenTypeSchema).optional(),
+  in: z.lazy(() => TokenTypeSchema).array().optional(),
+  notIn: z.lazy(() => TokenTypeSchema).array().optional(),
+  not: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => NestedEnumTokenTypeFilterSchema) ]).optional(),
+});
+
+export const JsonNullableFilterSchema: z.ZodType<Prisma.JsonNullableFilter> = z.strictObject({
+  equals: InputJsonValueSchema.optional(),
+  path: z.string().array().optional(),
   mode: z.lazy(() => QueryModeSchema).optional(),
-  not: z.union([ z.string(),z.lazy(() => NestedStringNullableFilterSchema) ]).optional().nullable(),
+  string_contains: z.string().optional(),
+  string_starts_with: z.string().optional(),
+  string_ends_with: z.string().optional(),
+  array_starts_with: InputJsonValueSchema.optional().nullable(),
+  array_ends_with: InputJsonValueSchema.optional().nullable(),
+  array_contains: InputJsonValueSchema.optional().nullable(),
+  lt: InputJsonValueSchema.optional(),
+  lte: InputJsonValueSchema.optional(),
+  gt: InputJsonValueSchema.optional(),
+  gte: InputJsonValueSchema.optional(),
+  not: InputJsonValueSchema.optional(),
+});
+
+export const DateTimeNullableFilterSchema: z.ZodType<Prisma.DateTimeNullableFilter> = z.strictObject({
+  equals: z.coerce.date().optional().nullable(),
+  in: z.coerce.date().array().optional().nullable(),
+  notIn: z.coerce.date().array().optional().nullable(),
+  lt: z.coerce.date().optional(),
+  lte: z.coerce.date().optional(),
+  gt: z.coerce.date().optional(),
+  gte: z.coerce.date().optional(),
+  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableFilterSchema) ]).optional().nullable(),
+});
+
+export const UserNullableScalarRelationFilterSchema: z.ZodType<Prisma.UserNullableScalarRelationFilter> = z.strictObject({
+  is: z.lazy(() => UserWhereInputSchema).optional().nullable(),
+  isNot: z.lazy(() => UserWhereInputSchema).optional().nullable(),
+});
+
+export const AuthTokenCountOrderByAggregateInputSchema: z.ZodType<Prisma.AuthTokenCountOrderByAggregateInput> = z.strictObject({
+  id: z.lazy(() => SortOrderSchema).optional(),
+  tokenHash: z.lazy(() => SortOrderSchema).optional(),
+  userId: z.lazy(() => SortOrderSchema).optional(),
+  type: z.lazy(() => SortOrderSchema).optional(),
+  payload: z.lazy(() => SortOrderSchema).optional(),
+  pendingEmail: z.lazy(() => SortOrderSchema).optional(),
+  pendingPhone: z.lazy(() => SortOrderSchema).optional(),
+  expiresAt: z.lazy(() => SortOrderSchema).optional(),
+  usedAt: z.lazy(() => SortOrderSchema).optional(),
+  createdAt: z.lazy(() => SortOrderSchema).optional(),
+  updatedAt: z.lazy(() => SortOrderSchema).optional(),
+});
+
+export const AuthTokenMaxOrderByAggregateInputSchema: z.ZodType<Prisma.AuthTokenMaxOrderByAggregateInput> = z.strictObject({
+  id: z.lazy(() => SortOrderSchema).optional(),
+  tokenHash: z.lazy(() => SortOrderSchema).optional(),
+  userId: z.lazy(() => SortOrderSchema).optional(),
+  type: z.lazy(() => SortOrderSchema).optional(),
+  pendingEmail: z.lazy(() => SortOrderSchema).optional(),
+  pendingPhone: z.lazy(() => SortOrderSchema).optional(),
+  expiresAt: z.lazy(() => SortOrderSchema).optional(),
+  usedAt: z.lazy(() => SortOrderSchema).optional(),
+  createdAt: z.lazy(() => SortOrderSchema).optional(),
+  updatedAt: z.lazy(() => SortOrderSchema).optional(),
+});
+
+export const AuthTokenMinOrderByAggregateInputSchema: z.ZodType<Prisma.AuthTokenMinOrderByAggregateInput> = z.strictObject({
+  id: z.lazy(() => SortOrderSchema).optional(),
+  tokenHash: z.lazy(() => SortOrderSchema).optional(),
+  userId: z.lazy(() => SortOrderSchema).optional(),
+  type: z.lazy(() => SortOrderSchema).optional(),
+  pendingEmail: z.lazy(() => SortOrderSchema).optional(),
+  pendingPhone: z.lazy(() => SortOrderSchema).optional(),
+  expiresAt: z.lazy(() => SortOrderSchema).optional(),
+  usedAt: z.lazy(() => SortOrderSchema).optional(),
+  createdAt: z.lazy(() => SortOrderSchema).optional(),
+  updatedAt: z.lazy(() => SortOrderSchema).optional(),
+});
+
+export const EnumTokenTypeWithAggregatesFilterSchema: z.ZodType<Prisma.EnumTokenTypeWithAggregatesFilter> = z.strictObject({
+  equals: z.lazy(() => TokenTypeSchema).optional(),
+  in: z.lazy(() => TokenTypeSchema).array().optional(),
+  notIn: z.lazy(() => TokenTypeSchema).array().optional(),
+  not: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => NestedEnumTokenTypeWithAggregatesFilterSchema) ]).optional(),
+  _count: z.lazy(() => NestedIntFilterSchema).optional(),
+  _min: z.lazy(() => NestedEnumTokenTypeFilterSchema).optional(),
+  _max: z.lazy(() => NestedEnumTokenTypeFilterSchema).optional(),
+});
+
+export const JsonNullableWithAggregatesFilterSchema: z.ZodType<Prisma.JsonNullableWithAggregatesFilter> = z.strictObject({
+  equals: InputJsonValueSchema.optional(),
+  path: z.string().array().optional(),
+  mode: z.lazy(() => QueryModeSchema).optional(),
+  string_contains: z.string().optional(),
+  string_starts_with: z.string().optional(),
+  string_ends_with: z.string().optional(),
+  array_starts_with: InputJsonValueSchema.optional().nullable(),
+  array_ends_with: InputJsonValueSchema.optional().nullable(),
+  array_contains: InputJsonValueSchema.optional().nullable(),
+  lt: InputJsonValueSchema.optional(),
+  lte: InputJsonValueSchema.optional(),
+  gt: InputJsonValueSchema.optional(),
+  gte: InputJsonValueSchema.optional(),
+  not: InputJsonValueSchema.optional(),
+  _count: z.lazy(() => NestedIntNullableFilterSchema).optional(),
+  _min: z.lazy(() => NestedJsonNullableFilterSchema).optional(),
+  _max: z.lazy(() => NestedJsonNullableFilterSchema).optional(),
+});
+
+export const DateTimeNullableWithAggregatesFilterSchema: z.ZodType<Prisma.DateTimeNullableWithAggregatesFilter> = z.strictObject({
+  equals: z.coerce.date().optional().nullable(),
+  in: z.coerce.date().array().optional().nullable(),
+  notIn: z.coerce.date().array().optional().nullable(),
+  lt: z.coerce.date().optional(),
+  lte: z.coerce.date().optional(),
+  gt: z.coerce.date().optional(),
+  gte: z.coerce.date().optional(),
+  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableWithAggregatesFilterSchema) ]).optional().nullable(),
+  _count: z.lazy(() => NestedIntNullableFilterSchema).optional(),
+  _min: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
+  _max: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
 });
 
 export const UserScalarRelationFilterSchema: z.ZodType<Prisma.UserScalarRelationFilter> = z.strictObject({
@@ -2665,11 +3211,6 @@ export const ProductListRelationFilterSchema: z.ZodType<Prisma.ProductListRelati
   every: z.lazy(() => ProductWhereInputSchema).optional(),
   some: z.lazy(() => ProductWhereInputSchema).optional(),
   none: z.lazy(() => ProductWhereInputSchema).optional(),
-});
-
-export const SortOrderInputSchema: z.ZodType<Prisma.SortOrderInput> = z.strictObject({
-  sort: z.lazy(() => SortOrderSchema),
-  nulls: z.lazy(() => NullsOrderSchema).optional(),
 });
 
 export const ProductOrderByRelationAggregateInputSchema: z.ZodType<Prisma.ProductOrderByRelationAggregateInput> = z.strictObject({
@@ -2704,24 +3245,6 @@ export const VendorMinOrderByAggregateInputSchema: z.ZodType<Prisma.VendorMinOrd
   image: z.lazy(() => SortOrderSchema).optional(),
   createdAt: z.lazy(() => SortOrderSchema).optional(),
   updatedAt: z.lazy(() => SortOrderSchema).optional(),
-});
-
-export const StringNullableWithAggregatesFilterSchema: z.ZodType<Prisma.StringNullableWithAggregatesFilter> = z.strictObject({
-  equals: z.string().optional().nullable(),
-  in: z.string().array().optional().nullable(),
-  notIn: z.string().array().optional().nullable(),
-  lt: z.string().optional(),
-  lte: z.string().optional(),
-  gt: z.string().optional(),
-  gte: z.string().optional(),
-  contains: z.string().optional(),
-  startsWith: z.string().optional(),
-  endsWith: z.string().optional(),
-  mode: z.lazy(() => QueryModeSchema).optional(),
-  not: z.union([ z.string(),z.lazy(() => NestedStringNullableWithAggregatesFilterSchema) ]).optional().nullable(),
-  _count: z.lazy(() => NestedIntNullableFilterSchema).optional(),
-  _min: z.lazy(() => NestedStringNullableFilterSchema).optional(),
-  _max: z.lazy(() => NestedStringNullableFilterSchema).optional(),
 });
 
 export const EnumProductUnitFilterSchema: z.ZodType<Prisma.EnumProductUnitFilter> = z.strictObject({
@@ -2942,17 +3465,6 @@ export const VendorCustomersMinOrderByAggregateInputSchema: z.ZodType<Prisma.Ven
   updatedAt: z.lazy(() => SortOrderSchema).optional(),
 });
 
-export const DateTimeNullableFilterSchema: z.ZodType<Prisma.DateTimeNullableFilter> = z.strictObject({
-  equals: z.coerce.date().optional().nullable(),
-  in: z.coerce.date().array().optional().nullable(),
-  notIn: z.coerce.date().array().optional().nullable(),
-  lt: z.coerce.date().optional(),
-  lte: z.coerce.date().optional(),
-  gt: z.coerce.date().optional(),
-  gte: z.coerce.date().optional(),
-  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableFilterSchema) ]).optional().nullable(),
-});
-
 export const EnumSubscriptionStatusFilterSchema: z.ZodType<Prisma.EnumSubscriptionStatusFilter> = z.strictObject({
   equals: z.lazy(() => SubscriptionStatusSchema).optional(),
   in: z.lazy(() => SubscriptionStatusSchema).array().optional(),
@@ -3032,20 +3544,6 @@ export const CustomerSubscriptionMinOrderByAggregateInputSchema: z.ZodType<Prism
 export const CustomerSubscriptionSumOrderByAggregateInputSchema: z.ZodType<Prisma.CustomerSubscriptionSumOrderByAggregateInput> = z.strictObject({
   dailyQuantity: z.lazy(() => SortOrderSchema).optional(),
   price: z.lazy(() => SortOrderSchema).optional(),
-});
-
-export const DateTimeNullableWithAggregatesFilterSchema: z.ZodType<Prisma.DateTimeNullableWithAggregatesFilter> = z.strictObject({
-  equals: z.coerce.date().optional().nullable(),
-  in: z.coerce.date().array().optional().nullable(),
-  notIn: z.coerce.date().array().optional().nullable(),
-  lt: z.coerce.date().optional(),
-  lte: z.coerce.date().optional(),
-  gt: z.coerce.date().optional(),
-  gte: z.coerce.date().optional(),
-  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableWithAggregatesFilterSchema) ]).optional().nullable(),
-  _count: z.lazy(() => NestedIntNullableFilterSchema).optional(),
-  _min: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
-  _max: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
 });
 
 export const EnumSubscriptionStatusWithAggregatesFilterSchema: z.ZodType<Prisma.EnumSubscriptionStatusWithAggregatesFilter> = z.strictObject({
@@ -3327,11 +3825,6 @@ export const EnumOtpPurposeFilterSchema: z.ZodType<Prisma.EnumOtpPurposeFilter> 
   not: z.union([ z.lazy(() => OtpPurposeSchema), z.lazy(() => NestedEnumOtpPurposeFilterSchema) ]).optional(),
 });
 
-export const BoolFilterSchema: z.ZodType<Prisma.BoolFilter> = z.strictObject({
-  equals: z.boolean().optional(),
-  not: z.union([ z.boolean(),z.lazy(() => NestedBoolFilterSchema) ]).optional(),
-});
-
 export const OtpVerificationPhoneCodeCompoundUniqueInputSchema: z.ZodType<Prisma.OtpVerificationPhoneCodeCompoundUniqueInput> = z.strictObject({
   phone: z.string(),
   code: z.string(),
@@ -3380,14 +3873,6 @@ export const EnumOtpPurposeWithAggregatesFilterSchema: z.ZodType<Prisma.EnumOtpP
   _max: z.lazy(() => NestedEnumOtpPurposeFilterSchema).optional(),
 });
 
-export const BoolWithAggregatesFilterSchema: z.ZodType<Prisma.BoolWithAggregatesFilter> = z.strictObject({
-  equals: z.boolean().optional(),
-  not: z.union([ z.boolean(),z.lazy(() => NestedBoolWithAggregatesFilterSchema) ]).optional(),
-  _count: z.lazy(() => NestedIntFilterSchema).optional(),
-  _min: z.lazy(() => NestedBoolFilterSchema).optional(),
-  _max: z.lazy(() => NestedBoolFilterSchema).optional(),
-});
-
 export const VendorCreateNestedOneWithoutUserInputSchema: z.ZodType<Prisma.VendorCreateNestedOneWithoutUserInput> = z.strictObject({
   create: z.union([ z.lazy(() => VendorCreateWithoutUserInputSchema), z.lazy(() => VendorUncheckedCreateWithoutUserInputSchema) ]).optional(),
   connectOrCreate: z.lazy(() => VendorCreateOrConnectWithoutUserInputSchema).optional(),
@@ -3406,6 +3891,13 @@ export const PushTokenCreateNestedManyWithoutUserInputSchema: z.ZodType<Prisma.P
   connectOrCreate: z.union([ z.lazy(() => PushTokenCreateOrConnectWithoutUserInputSchema), z.lazy(() => PushTokenCreateOrConnectWithoutUserInputSchema).array() ]).optional(),
   createMany: z.lazy(() => PushTokenCreateManyUserInputEnvelopeSchema).optional(),
   connect: z.union([ z.lazy(() => PushTokenWhereUniqueInputSchema), z.lazy(() => PushTokenWhereUniqueInputSchema).array() ]).optional(),
+});
+
+export const AuthTokenCreateNestedManyWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenCreateNestedManyWithoutUserInput> = z.strictObject({
+  create: z.union([ z.lazy(() => AuthTokenCreateWithoutUserInputSchema), z.lazy(() => AuthTokenCreateWithoutUserInputSchema).array(), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema).array() ]).optional(),
+  connectOrCreate: z.union([ z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema), z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema).array() ]).optional(),
+  createMany: z.lazy(() => AuthTokenCreateManyUserInputEnvelopeSchema).optional(),
+  connect: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
 });
 
 export const VendorUncheckedCreateNestedOneWithoutUserInputSchema: z.ZodType<Prisma.VendorUncheckedCreateNestedOneWithoutUserInput> = z.strictObject({
@@ -3428,8 +3920,23 @@ export const PushTokenUncheckedCreateNestedManyWithoutUserInputSchema: z.ZodType
   connect: z.union([ z.lazy(() => PushTokenWhereUniqueInputSchema), z.lazy(() => PushTokenWhereUniqueInputSchema).array() ]).optional(),
 });
 
+export const AuthTokenUncheckedCreateNestedManyWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUncheckedCreateNestedManyWithoutUserInput> = z.strictObject({
+  create: z.union([ z.lazy(() => AuthTokenCreateWithoutUserInputSchema), z.lazy(() => AuthTokenCreateWithoutUserInputSchema).array(), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema).array() ]).optional(),
+  connectOrCreate: z.union([ z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema), z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema).array() ]).optional(),
+  createMany: z.lazy(() => AuthTokenCreateManyUserInputEnvelopeSchema).optional(),
+  connect: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+});
+
 export const StringFieldUpdateOperationsInputSchema: z.ZodType<Prisma.StringFieldUpdateOperationsInput> = z.strictObject({
   set: z.string().optional(),
+});
+
+export const NullableStringFieldUpdateOperationsInputSchema: z.ZodType<Prisma.NullableStringFieldUpdateOperationsInput> = z.strictObject({
+  set: z.string().optional().nullable(),
+});
+
+export const BoolFieldUpdateOperationsInputSchema: z.ZodType<Prisma.BoolFieldUpdateOperationsInput> = z.strictObject({
+  set: z.boolean().optional(),
 });
 
 export const EnumRoleFieldUpdateOperationsInputSchema: z.ZodType<Prisma.EnumRoleFieldUpdateOperationsInput> = z.strictObject({
@@ -3478,6 +3985,20 @@ export const PushTokenUpdateManyWithoutUserNestedInputSchema: z.ZodType<Prisma.P
   deleteMany: z.union([ z.lazy(() => PushTokenScalarWhereInputSchema), z.lazy(() => PushTokenScalarWhereInputSchema).array() ]).optional(),
 });
 
+export const AuthTokenUpdateManyWithoutUserNestedInputSchema: z.ZodType<Prisma.AuthTokenUpdateManyWithoutUserNestedInput> = z.strictObject({
+  create: z.union([ z.lazy(() => AuthTokenCreateWithoutUserInputSchema), z.lazy(() => AuthTokenCreateWithoutUserInputSchema).array(), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema).array() ]).optional(),
+  connectOrCreate: z.union([ z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema), z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema).array() ]).optional(),
+  upsert: z.union([ z.lazy(() => AuthTokenUpsertWithWhereUniqueWithoutUserInputSchema), z.lazy(() => AuthTokenUpsertWithWhereUniqueWithoutUserInputSchema).array() ]).optional(),
+  createMany: z.lazy(() => AuthTokenCreateManyUserInputEnvelopeSchema).optional(),
+  set: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  disconnect: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  delete: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  connect: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  update: z.union([ z.lazy(() => AuthTokenUpdateWithWhereUniqueWithoutUserInputSchema), z.lazy(() => AuthTokenUpdateWithWhereUniqueWithoutUserInputSchema).array() ]).optional(),
+  updateMany: z.union([ z.lazy(() => AuthTokenUpdateManyWithWhereWithoutUserInputSchema), z.lazy(() => AuthTokenUpdateManyWithWhereWithoutUserInputSchema).array() ]).optional(),
+  deleteMany: z.union([ z.lazy(() => AuthTokenScalarWhereInputSchema), z.lazy(() => AuthTokenScalarWhereInputSchema).array() ]).optional(),
+});
+
 export const VendorUncheckedUpdateOneWithoutUserNestedInputSchema: z.ZodType<Prisma.VendorUncheckedUpdateOneWithoutUserNestedInput> = z.strictObject({
   create: z.union([ z.lazy(() => VendorCreateWithoutUserInputSchema), z.lazy(() => VendorUncheckedCreateWithoutUserInputSchema) ]).optional(),
   connectOrCreate: z.lazy(() => VendorCreateOrConnectWithoutUserInputSchema).optional(),
@@ -3516,6 +4037,44 @@ export const PushTokenUncheckedUpdateManyWithoutUserNestedInputSchema: z.ZodType
   deleteMany: z.union([ z.lazy(() => PushTokenScalarWhereInputSchema), z.lazy(() => PushTokenScalarWhereInputSchema).array() ]).optional(),
 });
 
+export const AuthTokenUncheckedUpdateManyWithoutUserNestedInputSchema: z.ZodType<Prisma.AuthTokenUncheckedUpdateManyWithoutUserNestedInput> = z.strictObject({
+  create: z.union([ z.lazy(() => AuthTokenCreateWithoutUserInputSchema), z.lazy(() => AuthTokenCreateWithoutUserInputSchema).array(), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema).array() ]).optional(),
+  connectOrCreate: z.union([ z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema), z.lazy(() => AuthTokenCreateOrConnectWithoutUserInputSchema).array() ]).optional(),
+  upsert: z.union([ z.lazy(() => AuthTokenUpsertWithWhereUniqueWithoutUserInputSchema), z.lazy(() => AuthTokenUpsertWithWhereUniqueWithoutUserInputSchema).array() ]).optional(),
+  createMany: z.lazy(() => AuthTokenCreateManyUserInputEnvelopeSchema).optional(),
+  set: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  disconnect: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  delete: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  connect: z.union([ z.lazy(() => AuthTokenWhereUniqueInputSchema), z.lazy(() => AuthTokenWhereUniqueInputSchema).array() ]).optional(),
+  update: z.union([ z.lazy(() => AuthTokenUpdateWithWhereUniqueWithoutUserInputSchema), z.lazy(() => AuthTokenUpdateWithWhereUniqueWithoutUserInputSchema).array() ]).optional(),
+  updateMany: z.union([ z.lazy(() => AuthTokenUpdateManyWithWhereWithoutUserInputSchema), z.lazy(() => AuthTokenUpdateManyWithWhereWithoutUserInputSchema).array() ]).optional(),
+  deleteMany: z.union([ z.lazy(() => AuthTokenScalarWhereInputSchema), z.lazy(() => AuthTokenScalarWhereInputSchema).array() ]).optional(),
+});
+
+export const UserCreateNestedOneWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserCreateNestedOneWithoutAuthTokensInput> = z.strictObject({
+  create: z.union([ z.lazy(() => UserCreateWithoutAuthTokensInputSchema), z.lazy(() => UserUncheckedCreateWithoutAuthTokensInputSchema) ]).optional(),
+  connectOrCreate: z.lazy(() => UserCreateOrConnectWithoutAuthTokensInputSchema).optional(),
+  connect: z.lazy(() => UserWhereUniqueInputSchema).optional(),
+});
+
+export const EnumTokenTypeFieldUpdateOperationsInputSchema: z.ZodType<Prisma.EnumTokenTypeFieldUpdateOperationsInput> = z.strictObject({
+  set: z.lazy(() => TokenTypeSchema).optional(),
+});
+
+export const NullableDateTimeFieldUpdateOperationsInputSchema: z.ZodType<Prisma.NullableDateTimeFieldUpdateOperationsInput> = z.strictObject({
+  set: z.coerce.date().optional().nullable(),
+});
+
+export const UserUpdateOneWithoutAuthTokensNestedInputSchema: z.ZodType<Prisma.UserUpdateOneWithoutAuthTokensNestedInput> = z.strictObject({
+  create: z.union([ z.lazy(() => UserCreateWithoutAuthTokensInputSchema), z.lazy(() => UserUncheckedCreateWithoutAuthTokensInputSchema) ]).optional(),
+  connectOrCreate: z.lazy(() => UserCreateOrConnectWithoutAuthTokensInputSchema).optional(),
+  upsert: z.lazy(() => UserUpsertWithoutAuthTokensInputSchema).optional(),
+  disconnect: z.union([ z.boolean(),z.lazy(() => UserWhereInputSchema) ]).optional(),
+  delete: z.union([ z.boolean(),z.lazy(() => UserWhereInputSchema) ]).optional(),
+  connect: z.lazy(() => UserWhereUniqueInputSchema).optional(),
+  update: z.union([ z.lazy(() => UserUpdateToOneWithWhereWithoutAuthTokensInputSchema), z.lazy(() => UserUpdateWithoutAuthTokensInputSchema), z.lazy(() => UserUncheckedUpdateWithoutAuthTokensInputSchema) ]).optional(),
+});
+
 export const UserCreateNestedOneWithoutVendorInputSchema: z.ZodType<Prisma.UserCreateNestedOneWithoutVendorInput> = z.strictObject({
   create: z.union([ z.lazy(() => UserCreateWithoutVendorInputSchema), z.lazy(() => UserUncheckedCreateWithoutVendorInputSchema) ]).optional(),
   connectOrCreate: z.lazy(() => UserCreateOrConnectWithoutVendorInputSchema).optional(),
@@ -3548,10 +4107,6 @@ export const VendorCustomersUncheckedCreateNestedManyWithoutVendorInputSchema: z
   connectOrCreate: z.union([ z.lazy(() => VendorCustomersCreateOrConnectWithoutVendorInputSchema), z.lazy(() => VendorCustomersCreateOrConnectWithoutVendorInputSchema).array() ]).optional(),
   createMany: z.lazy(() => VendorCustomersCreateManyVendorInputEnvelopeSchema).optional(),
   connect: z.union([ z.lazy(() => VendorCustomersWhereUniqueInputSchema), z.lazy(() => VendorCustomersWhereUniqueInputSchema).array() ]).optional(),
-});
-
-export const NullableStringFieldUpdateOperationsInputSchema: z.ZodType<Prisma.NullableStringFieldUpdateOperationsInput> = z.strictObject({
-  set: z.string().optional().nullable(),
 });
 
 export const UserUpdateOneRequiredWithoutVendorNestedInputSchema: z.ZodType<Prisma.UserUpdateOneRequiredWithoutVendorNestedInput> = z.strictObject({
@@ -3958,10 +4513,6 @@ export const SubscriptionPriceUncheckedCreateNestedManyWithoutSubscriptionInputS
   connect: z.union([ z.lazy(() => SubscriptionPriceWhereUniqueInputSchema), z.lazy(() => SubscriptionPriceWhereUniqueInputSchema).array() ]).optional(),
 });
 
-export const NullableDateTimeFieldUpdateOperationsInputSchema: z.ZodType<Prisma.NullableDateTimeFieldUpdateOperationsInput> = z.strictObject({
-  set: z.coerce.date().optional().nullable(),
-});
-
 export const EnumSubscriptionStatusFieldUpdateOperationsInputSchema: z.ZodType<Prisma.EnumSubscriptionStatusFieldUpdateOperationsInput> = z.strictObject({
   set: z.lazy(() => SubscriptionStatusSchema).optional(),
 });
@@ -4174,10 +4725,6 @@ export const EnumOtpPurposeFieldUpdateOperationsInputSchema: z.ZodType<Prisma.En
   set: z.lazy(() => OtpPurposeSchema).optional(),
 });
 
-export const BoolFieldUpdateOperationsInputSchema: z.ZodType<Prisma.BoolFieldUpdateOperationsInput> = z.strictObject({
-  set: z.boolean().optional(),
-});
-
 export const NestedStringFilterSchema: z.ZodType<Prisma.NestedStringFilter> = z.strictObject({
   equals: z.string().optional(),
   in: z.string().array().optional(),
@@ -4190,6 +4737,25 @@ export const NestedStringFilterSchema: z.ZodType<Prisma.NestedStringFilter> = z.
   startsWith: z.string().optional(),
   endsWith: z.string().optional(),
   not: z.union([ z.string(),z.lazy(() => NestedStringFilterSchema) ]).optional(),
+});
+
+export const NestedStringNullableFilterSchema: z.ZodType<Prisma.NestedStringNullableFilter> = z.strictObject({
+  equals: z.string().optional().nullable(),
+  in: z.string().array().optional().nullable(),
+  notIn: z.string().array().optional().nullable(),
+  lt: z.string().optional(),
+  lte: z.string().optional(),
+  gt: z.string().optional(),
+  gte: z.string().optional(),
+  contains: z.string().optional(),
+  startsWith: z.string().optional(),
+  endsWith: z.string().optional(),
+  not: z.union([ z.string(),z.lazy(() => NestedStringNullableFilterSchema) ]).optional().nullable(),
+});
+
+export const NestedBoolFilterSchema: z.ZodType<Prisma.NestedBoolFilter> = z.strictObject({
+  equals: z.boolean().optional(),
+  not: z.union([ z.boolean(),z.lazy(() => NestedBoolFilterSchema) ]).optional(),
 });
 
 export const NestedEnumRoleFilterSchema: z.ZodType<Prisma.NestedEnumRoleFilter> = z.strictObject({
@@ -4238,44 +4804,6 @@ export const NestedIntFilterSchema: z.ZodType<Prisma.NestedIntFilter> = z.strict
   not: z.union([ z.number(),z.lazy(() => NestedIntFilterSchema) ]).optional(),
 });
 
-export const NestedEnumRoleWithAggregatesFilterSchema: z.ZodType<Prisma.NestedEnumRoleWithAggregatesFilter> = z.strictObject({
-  equals: z.lazy(() => RoleSchema).optional(),
-  in: z.lazy(() => RoleSchema).array().optional(),
-  notIn: z.lazy(() => RoleSchema).array().optional(),
-  not: z.union([ z.lazy(() => RoleSchema), z.lazy(() => NestedEnumRoleWithAggregatesFilterSchema) ]).optional(),
-  _count: z.lazy(() => NestedIntFilterSchema).optional(),
-  _min: z.lazy(() => NestedEnumRoleFilterSchema).optional(),
-  _max: z.lazy(() => NestedEnumRoleFilterSchema).optional(),
-});
-
-export const NestedDateTimeWithAggregatesFilterSchema: z.ZodType<Prisma.NestedDateTimeWithAggregatesFilter> = z.strictObject({
-  equals: z.coerce.date().optional(),
-  in: z.coerce.date().array().optional(),
-  notIn: z.coerce.date().array().optional(),
-  lt: z.coerce.date().optional(),
-  lte: z.coerce.date().optional(),
-  gt: z.coerce.date().optional(),
-  gte: z.coerce.date().optional(),
-  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeWithAggregatesFilterSchema) ]).optional(),
-  _count: z.lazy(() => NestedIntFilterSchema).optional(),
-  _min: z.lazy(() => NestedDateTimeFilterSchema).optional(),
-  _max: z.lazy(() => NestedDateTimeFilterSchema).optional(),
-});
-
-export const NestedStringNullableFilterSchema: z.ZodType<Prisma.NestedStringNullableFilter> = z.strictObject({
-  equals: z.string().optional().nullable(),
-  in: z.string().array().optional().nullable(),
-  notIn: z.string().array().optional().nullable(),
-  lt: z.string().optional(),
-  lte: z.string().optional(),
-  gt: z.string().optional(),
-  gte: z.string().optional(),
-  contains: z.string().optional(),
-  startsWith: z.string().optional(),
-  endsWith: z.string().optional(),
-  not: z.union([ z.string(),z.lazy(() => NestedStringNullableFilterSchema) ]).optional().nullable(),
-});
-
 export const NestedStringNullableWithAggregatesFilterSchema: z.ZodType<Prisma.NestedStringNullableWithAggregatesFilter> = z.strictObject({
   equals: z.string().optional().nullable(),
   in: z.string().array().optional().nullable(),
@@ -4302,6 +4830,97 @@ export const NestedIntNullableFilterSchema: z.ZodType<Prisma.NestedIntNullableFi
   gt: z.number().optional(),
   gte: z.number().optional(),
   not: z.union([ z.number(),z.lazy(() => NestedIntNullableFilterSchema) ]).optional().nullable(),
+});
+
+export const NestedBoolWithAggregatesFilterSchema: z.ZodType<Prisma.NestedBoolWithAggregatesFilter> = z.strictObject({
+  equals: z.boolean().optional(),
+  not: z.union([ z.boolean(),z.lazy(() => NestedBoolWithAggregatesFilterSchema) ]).optional(),
+  _count: z.lazy(() => NestedIntFilterSchema).optional(),
+  _min: z.lazy(() => NestedBoolFilterSchema).optional(),
+  _max: z.lazy(() => NestedBoolFilterSchema).optional(),
+});
+
+export const NestedEnumRoleWithAggregatesFilterSchema: z.ZodType<Prisma.NestedEnumRoleWithAggregatesFilter> = z.strictObject({
+  equals: z.lazy(() => RoleSchema).optional(),
+  in: z.lazy(() => RoleSchema).array().optional(),
+  notIn: z.lazy(() => RoleSchema).array().optional(),
+  not: z.union([ z.lazy(() => RoleSchema), z.lazy(() => NestedEnumRoleWithAggregatesFilterSchema) ]).optional(),
+  _count: z.lazy(() => NestedIntFilterSchema).optional(),
+  _min: z.lazy(() => NestedEnumRoleFilterSchema).optional(),
+  _max: z.lazy(() => NestedEnumRoleFilterSchema).optional(),
+});
+
+export const NestedDateTimeWithAggregatesFilterSchema: z.ZodType<Prisma.NestedDateTimeWithAggregatesFilter> = z.strictObject({
+  equals: z.coerce.date().optional(),
+  in: z.coerce.date().array().optional(),
+  notIn: z.coerce.date().array().optional(),
+  lt: z.coerce.date().optional(),
+  lte: z.coerce.date().optional(),
+  gt: z.coerce.date().optional(),
+  gte: z.coerce.date().optional(),
+  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeWithAggregatesFilterSchema) ]).optional(),
+  _count: z.lazy(() => NestedIntFilterSchema).optional(),
+  _min: z.lazy(() => NestedDateTimeFilterSchema).optional(),
+  _max: z.lazy(() => NestedDateTimeFilterSchema).optional(),
+});
+
+export const NestedEnumTokenTypeFilterSchema: z.ZodType<Prisma.NestedEnumTokenTypeFilter> = z.strictObject({
+  equals: z.lazy(() => TokenTypeSchema).optional(),
+  in: z.lazy(() => TokenTypeSchema).array().optional(),
+  notIn: z.lazy(() => TokenTypeSchema).array().optional(),
+  not: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => NestedEnumTokenTypeFilterSchema) ]).optional(),
+});
+
+export const NestedDateTimeNullableFilterSchema: z.ZodType<Prisma.NestedDateTimeNullableFilter> = z.strictObject({
+  equals: z.coerce.date().optional().nullable(),
+  in: z.coerce.date().array().optional().nullable(),
+  notIn: z.coerce.date().array().optional().nullable(),
+  lt: z.coerce.date().optional(),
+  lte: z.coerce.date().optional(),
+  gt: z.coerce.date().optional(),
+  gte: z.coerce.date().optional(),
+  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableFilterSchema) ]).optional().nullable(),
+});
+
+export const NestedEnumTokenTypeWithAggregatesFilterSchema: z.ZodType<Prisma.NestedEnumTokenTypeWithAggregatesFilter> = z.strictObject({
+  equals: z.lazy(() => TokenTypeSchema).optional(),
+  in: z.lazy(() => TokenTypeSchema).array().optional(),
+  notIn: z.lazy(() => TokenTypeSchema).array().optional(),
+  not: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => NestedEnumTokenTypeWithAggregatesFilterSchema) ]).optional(),
+  _count: z.lazy(() => NestedIntFilterSchema).optional(),
+  _min: z.lazy(() => NestedEnumTokenTypeFilterSchema).optional(),
+  _max: z.lazy(() => NestedEnumTokenTypeFilterSchema).optional(),
+});
+
+export const NestedJsonNullableFilterSchema: z.ZodType<Prisma.NestedJsonNullableFilter> = z.strictObject({
+  equals: InputJsonValueSchema.optional(),
+  path: z.string().array().optional(),
+  mode: z.lazy(() => QueryModeSchema).optional(),
+  string_contains: z.string().optional(),
+  string_starts_with: z.string().optional(),
+  string_ends_with: z.string().optional(),
+  array_starts_with: InputJsonValueSchema.optional().nullable(),
+  array_ends_with: InputJsonValueSchema.optional().nullable(),
+  array_contains: InputJsonValueSchema.optional().nullable(),
+  lt: InputJsonValueSchema.optional(),
+  lte: InputJsonValueSchema.optional(),
+  gt: InputJsonValueSchema.optional(),
+  gte: InputJsonValueSchema.optional(),
+  not: InputJsonValueSchema.optional(),
+});
+
+export const NestedDateTimeNullableWithAggregatesFilterSchema: z.ZodType<Prisma.NestedDateTimeNullableWithAggregatesFilter> = z.strictObject({
+  equals: z.coerce.date().optional().nullable(),
+  in: z.coerce.date().array().optional().nullable(),
+  notIn: z.coerce.date().array().optional().nullable(),
+  lt: z.coerce.date().optional(),
+  lte: z.coerce.date().optional(),
+  gt: z.coerce.date().optional(),
+  gte: z.coerce.date().optional(),
+  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableWithAggregatesFilterSchema) ]).optional().nullable(),
+  _count: z.lazy(() => NestedIntNullableFilterSchema).optional(),
+  _min: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
+  _max: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
 });
 
 export const NestedEnumProductUnitFilterSchema: z.ZodType<Prisma.NestedEnumProductUnitFilter> = z.strictObject({
@@ -4375,36 +4994,11 @@ export const NestedDecimalNullableWithAggregatesFilterSchema: z.ZodType<Prisma.N
   _max: z.lazy(() => NestedDecimalNullableFilterSchema).optional(),
 });
 
-export const NestedDateTimeNullableFilterSchema: z.ZodType<Prisma.NestedDateTimeNullableFilter> = z.strictObject({
-  equals: z.coerce.date().optional().nullable(),
-  in: z.coerce.date().array().optional().nullable(),
-  notIn: z.coerce.date().array().optional().nullable(),
-  lt: z.coerce.date().optional(),
-  lte: z.coerce.date().optional(),
-  gt: z.coerce.date().optional(),
-  gte: z.coerce.date().optional(),
-  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableFilterSchema) ]).optional().nullable(),
-});
-
 export const NestedEnumSubscriptionStatusFilterSchema: z.ZodType<Prisma.NestedEnumSubscriptionStatusFilter> = z.strictObject({
   equals: z.lazy(() => SubscriptionStatusSchema).optional(),
   in: z.lazy(() => SubscriptionStatusSchema).array().optional(),
   notIn: z.lazy(() => SubscriptionStatusSchema).array().optional(),
   not: z.union([ z.lazy(() => SubscriptionStatusSchema), z.lazy(() => NestedEnumSubscriptionStatusFilterSchema) ]).optional(),
-});
-
-export const NestedDateTimeNullableWithAggregatesFilterSchema: z.ZodType<Prisma.NestedDateTimeNullableWithAggregatesFilter> = z.strictObject({
-  equals: z.coerce.date().optional().nullable(),
-  in: z.coerce.date().array().optional().nullable(),
-  notIn: z.coerce.date().array().optional().nullable(),
-  lt: z.coerce.date().optional(),
-  lte: z.coerce.date().optional(),
-  gt: z.coerce.date().optional(),
-  gte: z.coerce.date().optional(),
-  not: z.union([ z.coerce.date(),z.lazy(() => NestedDateTimeNullableWithAggregatesFilterSchema) ]).optional().nullable(),
-  _count: z.lazy(() => NestedIntNullableFilterSchema).optional(),
-  _min: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
-  _max: z.lazy(() => NestedDateTimeNullableFilterSchema).optional(),
 });
 
 export const NestedEnumSubscriptionStatusWithAggregatesFilterSchema: z.ZodType<Prisma.NestedEnumSubscriptionStatusWithAggregatesFilter> = z.strictObject({
@@ -4502,11 +5096,6 @@ export const NestedEnumOtpPurposeFilterSchema: z.ZodType<Prisma.NestedEnumOtpPur
   not: z.union([ z.lazy(() => OtpPurposeSchema), z.lazy(() => NestedEnumOtpPurposeFilterSchema) ]).optional(),
 });
 
-export const NestedBoolFilterSchema: z.ZodType<Prisma.NestedBoolFilter> = z.strictObject({
-  equals: z.boolean().optional(),
-  not: z.union([ z.boolean(),z.lazy(() => NestedBoolFilterSchema) ]).optional(),
-});
-
 export const NestedEnumOtpPurposeWithAggregatesFilterSchema: z.ZodType<Prisma.NestedEnumOtpPurposeWithAggregatesFilter> = z.strictObject({
   equals: z.lazy(() => OtpPurposeSchema).optional(),
   in: z.lazy(() => OtpPurposeSchema).array().optional(),
@@ -4515,14 +5104,6 @@ export const NestedEnumOtpPurposeWithAggregatesFilterSchema: z.ZodType<Prisma.Ne
   _count: z.lazy(() => NestedIntFilterSchema).optional(),
   _min: z.lazy(() => NestedEnumOtpPurposeFilterSchema).optional(),
   _max: z.lazy(() => NestedEnumOtpPurposeFilterSchema).optional(),
-});
-
-export const NestedBoolWithAggregatesFilterSchema: z.ZodType<Prisma.NestedBoolWithAggregatesFilter> = z.strictObject({
-  equals: z.boolean().optional(),
-  not: z.union([ z.boolean(),z.lazy(() => NestedBoolWithAggregatesFilterSchema) ]).optional(),
-  _count: z.lazy(() => NestedIntFilterSchema).optional(),
-  _min: z.lazy(() => NestedBoolFilterSchema).optional(),
-  _max: z.lazy(() => NestedBoolFilterSchema).optional(),
 });
 
 export const VendorCreateWithoutUserInputSchema: z.ZodType<Prisma.VendorCreateWithoutUserInput> = z.strictObject({
@@ -4603,6 +5184,42 @@ export const PushTokenCreateOrConnectWithoutUserInputSchema: z.ZodType<Prisma.Pu
 
 export const PushTokenCreateManyUserInputEnvelopeSchema: z.ZodType<Prisma.PushTokenCreateManyUserInputEnvelope> = z.strictObject({
   data: z.union([ z.lazy(() => PushTokenCreateManyUserInputSchema), z.lazy(() => PushTokenCreateManyUserInputSchema).array() ]),
+  skipDuplicates: z.boolean().optional(),
+});
+
+export const AuthTokenCreateWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenCreateWithoutUserInput> = z.strictObject({
+  id: z.uuid().optional(),
+  tokenHash: z.string(),
+  type: z.lazy(() => TokenTypeSchema),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.string().optional().nullable(),
+  pendingPhone: z.string().optional().nullable(),
+  expiresAt: z.coerce.date(),
+  usedAt: z.coerce.date().optional().nullable(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
+});
+
+export const AuthTokenUncheckedCreateWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUncheckedCreateWithoutUserInput> = z.strictObject({
+  id: z.uuid().optional(),
+  tokenHash: z.string(),
+  type: z.lazy(() => TokenTypeSchema),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.string().optional().nullable(),
+  pendingPhone: z.string().optional().nullable(),
+  expiresAt: z.coerce.date(),
+  usedAt: z.coerce.date().optional().nullable(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
+});
+
+export const AuthTokenCreateOrConnectWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenCreateOrConnectWithoutUserInput> = z.strictObject({
+  where: z.lazy(() => AuthTokenWhereUniqueInputSchema),
+  create: z.union([ z.lazy(() => AuthTokenCreateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema) ]),
+});
+
+export const AuthTokenCreateManyUserInputEnvelopeSchema: z.ZodType<Prisma.AuthTokenCreateManyUserInputEnvelope> = z.strictObject({
+  data: z.union([ z.lazy(() => AuthTokenCreateManyUserInputSchema), z.lazy(() => AuthTokenCreateManyUserInputSchema).array() ]),
   skipDuplicates: z.boolean().optional(),
 });
 
@@ -4694,28 +5311,149 @@ export const PushTokenScalarWhereInputSchema: z.ZodType<Prisma.PushTokenScalarWh
   createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
 });
 
+export const AuthTokenUpsertWithWhereUniqueWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUpsertWithWhereUniqueWithoutUserInput> = z.strictObject({
+  where: z.lazy(() => AuthTokenWhereUniqueInputSchema),
+  update: z.union([ z.lazy(() => AuthTokenUpdateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedUpdateWithoutUserInputSchema) ]),
+  create: z.union([ z.lazy(() => AuthTokenCreateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedCreateWithoutUserInputSchema) ]),
+});
+
+export const AuthTokenUpdateWithWhereUniqueWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUpdateWithWhereUniqueWithoutUserInput> = z.strictObject({
+  where: z.lazy(() => AuthTokenWhereUniqueInputSchema),
+  data: z.union([ z.lazy(() => AuthTokenUpdateWithoutUserInputSchema), z.lazy(() => AuthTokenUncheckedUpdateWithoutUserInputSchema) ]),
+});
+
+export const AuthTokenUpdateManyWithWhereWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUpdateManyWithWhereWithoutUserInput> = z.strictObject({
+  where: z.lazy(() => AuthTokenScalarWhereInputSchema),
+  data: z.union([ z.lazy(() => AuthTokenUpdateManyMutationInputSchema), z.lazy(() => AuthTokenUncheckedUpdateManyWithoutUserInputSchema) ]),
+});
+
+export const AuthTokenScalarWhereInputSchema: z.ZodType<Prisma.AuthTokenScalarWhereInput> = z.strictObject({
+  AND: z.union([ z.lazy(() => AuthTokenScalarWhereInputSchema), z.lazy(() => AuthTokenScalarWhereInputSchema).array() ]).optional(),
+  OR: z.lazy(() => AuthTokenScalarWhereInputSchema).array().optional(),
+  NOT: z.union([ z.lazy(() => AuthTokenScalarWhereInputSchema), z.lazy(() => AuthTokenScalarWhereInputSchema).array() ]).optional(),
+  id: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
+  tokenHash: z.union([ z.lazy(() => StringFilterSchema), z.string() ]).optional(),
+  userId: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  type: z.union([ z.lazy(() => EnumTokenTypeFilterSchema), z.lazy(() => TokenTypeSchema) ]).optional(),
+  payload: z.lazy(() => JsonNullableFilterSchema).optional(),
+  pendingEmail: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  pendingPhone: z.union([ z.lazy(() => StringNullableFilterSchema), z.string() ]).optional().nullable(),
+  expiresAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  usedAt: z.union([ z.lazy(() => DateTimeNullableFilterSchema), z.coerce.date() ]).optional().nullable(),
+  createdAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+  updatedAt: z.union([ z.lazy(() => DateTimeFilterSchema), z.coerce.date() ]).optional(),
+});
+
+export const UserCreateWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserCreateWithoutAuthTokensInput> = z.strictObject({
+  id: z.uuid().optional(),
+  name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
+  phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
+  address: z.string(),
+  role: z.lazy(() => RoleSchema).optional(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
+  vendor: z.lazy(() => VendorCreateNestedOneWithoutUserInputSchema).optional(),
+  vendorcustomers: z.lazy(() => VendorCustomersCreateNestedManyWithoutUserInputSchema).optional(),
+  pushToken: z.lazy(() => PushTokenCreateNestedManyWithoutUserInputSchema).optional(),
+});
+
+export const UserUncheckedCreateWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserUncheckedCreateWithoutAuthTokensInput> = z.strictObject({
+  id: z.uuid().optional(),
+  name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
+  phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
+  address: z.string(),
+  role: z.lazy(() => RoleSchema).optional(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
+  vendor: z.lazy(() => VendorUncheckedCreateNestedOneWithoutUserInputSchema).optional(),
+  vendorcustomers: z.lazy(() => VendorCustomersUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
+  pushToken: z.lazy(() => PushTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
+});
+
+export const UserCreateOrConnectWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserCreateOrConnectWithoutAuthTokensInput> = z.strictObject({
+  where: z.lazy(() => UserWhereUniqueInputSchema),
+  create: z.union([ z.lazy(() => UserCreateWithoutAuthTokensInputSchema), z.lazy(() => UserUncheckedCreateWithoutAuthTokensInputSchema) ]),
+});
+
+export const UserUpsertWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserUpsertWithoutAuthTokensInput> = z.strictObject({
+  update: z.union([ z.lazy(() => UserUpdateWithoutAuthTokensInputSchema), z.lazy(() => UserUncheckedUpdateWithoutAuthTokensInputSchema) ]),
+  create: z.union([ z.lazy(() => UserCreateWithoutAuthTokensInputSchema), z.lazy(() => UserUncheckedCreateWithoutAuthTokensInputSchema) ]),
+  where: z.lazy(() => UserWhereInputSchema).optional(),
+});
+
+export const UserUpdateToOneWithWhereWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserUpdateToOneWithWhereWithoutAuthTokensInput> = z.strictObject({
+  where: z.lazy(() => UserWhereInputSchema).optional(),
+  data: z.union([ z.lazy(() => UserUpdateWithoutAuthTokensInputSchema), z.lazy(() => UserUncheckedUpdateWithoutAuthTokensInputSchema) ]),
+});
+
+export const UserUpdateWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserUpdateWithoutAuthTokensInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
+  address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  vendor: z.lazy(() => VendorUpdateOneWithoutUserNestedInputSchema).optional(),
+  vendorcustomers: z.lazy(() => VendorCustomersUpdateManyWithoutUserNestedInputSchema).optional(),
+  pushToken: z.lazy(() => PushTokenUpdateManyWithoutUserNestedInputSchema).optional(),
+});
+
+export const UserUncheckedUpdateWithoutAuthTokensInputSchema: z.ZodType<Prisma.UserUncheckedUpdateWithoutAuthTokensInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
+  address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  vendor: z.lazy(() => VendorUncheckedUpdateOneWithoutUserNestedInputSchema).optional(),
+  vendorcustomers: z.lazy(() => VendorCustomersUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
+  pushToken: z.lazy(() => PushTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
+});
+
 export const UserCreateWithoutVendorInputSchema: z.ZodType<Prisma.UserCreateWithoutVendorInput> = z.strictObject({
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
   vendorcustomers: z.lazy(() => VendorCustomersCreateNestedManyWithoutUserInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserUncheckedCreateWithoutVendorInputSchema: z.ZodType<Prisma.UserUncheckedCreateWithoutVendorInput> = z.strictObject({
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserCreateOrConnectWithoutVendorInputSchema: z.ZodType<Prisma.UserCreateOrConnectWithoutVendorInput> = z.strictObject({
@@ -4804,24 +5542,32 @@ export const UserUpdateWithoutVendorInputSchema: z.ZodType<Prisma.UserUpdateWith
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUpdateManyWithoutUserNestedInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const UserUncheckedUpdateWithoutVendorInputSchema: z.ZodType<Prisma.UserUncheckedUpdateWithoutVendorInput> = z.strictObject({
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const ProductUpsertWithWhereUniqueWithoutVendorInputSchema: z.ZodType<Prisma.ProductUpsertWithWhereUniqueWithoutVendorInput> = z.strictObject({
@@ -5227,24 +5973,32 @@ export const UserCreateWithoutVendorcustomersInputSchema: z.ZodType<Prisma.UserC
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
   vendor: z.lazy(() => VendorCreateNestedOneWithoutUserInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserUncheckedCreateWithoutVendorcustomersInputSchema: z.ZodType<Prisma.UserUncheckedCreateWithoutVendorcustomersInput> = z.strictObject({
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
   vendor: z.lazy(() => VendorUncheckedCreateNestedOneWithoutUserInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserCreateOrConnectWithoutVendorcustomersInputSchema: z.ZodType<Prisma.UserCreateOrConnectWithoutVendorcustomersInput> = z.strictObject({
@@ -5380,24 +6134,32 @@ export const UserUpdateWithoutVendorcustomersInputSchema: z.ZodType<Prisma.UserU
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   vendor: z.lazy(() => VendorUpdateOneWithoutUserNestedInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const UserUncheckedUpdateWithoutVendorcustomersInputSchema: z.ZodType<Prisma.UserUncheckedUpdateWithoutVendorcustomersInput> = z.strictObject({
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   vendor: z.lazy(() => VendorUncheckedUpdateOneWithoutUserNestedInputSchema).optional(),
   pushToken: z.lazy(() => PushTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const CustomerSubscriptionUpsertWithWhereUniqueWithoutVendorCustomersInputSchema: z.ZodType<Prisma.CustomerSubscriptionUpsertWithWhereUniqueWithoutVendorCustomersInput> = z.strictObject({
@@ -6100,24 +6862,32 @@ export const UserCreateWithoutPushTokenInputSchema: z.ZodType<Prisma.UserCreateW
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
   vendor: z.lazy(() => VendorCreateNestedOneWithoutUserInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserUncheckedCreateWithoutPushTokenInputSchema: z.ZodType<Prisma.UserUncheckedCreateWithoutPushTokenInput> = z.strictObject({
   id: z.uuid().optional(),
   name: z.string().min(2, { message: "Name must be at least 2 characters long" }),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),
+  email: z.email({ message: "Invalid email address" }).optional().nullable(),
+  passwordHash: z.string().optional().nullable(),
+  emailVerified: z.boolean().optional(),
   address: z.string(),
   role: z.lazy(() => RoleSchema).optional(),
   createdAt: z.coerce.date().optional(),
   updatedAt: z.coerce.date().optional(),
   vendor: z.lazy(() => VendorUncheckedCreateNestedOneWithoutUserInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedCreateNestedManyWithoutUserInputSchema).optional(),
 });
 
 export const UserCreateOrConnectWithoutPushTokenInputSchema: z.ZodType<Prisma.UserCreateOrConnectWithoutPushTokenInput> = z.strictObject({
@@ -6140,24 +6910,32 @@ export const UserUpdateWithoutPushTokenInputSchema: z.ZodType<Prisma.UserUpdateW
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   vendor: z.lazy(() => VendorUpdateOneWithoutUserNestedInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const UserUncheckedUpdateWithoutPushTokenInputSchema: z.ZodType<Prisma.UserUncheckedUpdateWithoutPushTokenInput> = z.strictObject({
   id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   name: z.union([ z.string().min(2, { message: "Name must be at least 2 characters long" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   phone: z.union([ z.string().regex(/^\+?[1-9]\d{1,14}$/, { message: "Invalid phone number format" }),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  email: z.union([ z.email({ message: "Invalid email address" }),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  passwordHash: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  emailVerified: z.union([ z.boolean(),z.lazy(() => BoolFieldUpdateOperationsInputSchema) ]).optional(),
   address: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   role: z.union([ z.lazy(() => RoleSchema), z.lazy(() => EnumRoleFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
   vendor: z.lazy(() => VendorUncheckedUpdateOneWithoutUserNestedInputSchema).optional(),
   vendorcustomers: z.lazy(() => VendorCustomersUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
+  authTokens: z.lazy(() => AuthTokenUncheckedUpdateManyWithoutUserNestedInputSchema).optional(),
 });
 
 export const VendorCustomersCreateManyUserInputSchema: z.ZodType<Prisma.VendorCustomersCreateManyUserInput> = z.strictObject({
@@ -6173,6 +6951,19 @@ export const PushTokenCreateManyUserInputSchema: z.ZodType<Prisma.PushTokenCreat
   token: z.string(),
   platform: z.lazy(() => PlatformSchema),
   createdAt: z.coerce.date().optional(),
+});
+
+export const AuthTokenCreateManyUserInputSchema: z.ZodType<Prisma.AuthTokenCreateManyUserInput> = z.strictObject({
+  id: z.uuid().optional(),
+  tokenHash: z.string(),
+  type: z.lazy(() => TokenTypeSchema),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.string().optional().nullable(),
+  pendingPhone: z.string().optional().nullable(),
+  expiresAt: z.coerce.date(),
+  usedAt: z.coerce.date().optional().nullable(),
+  createdAt: z.coerce.date().optional(),
+  updatedAt: z.coerce.date().optional(),
 });
 
 export const VendorCustomersUpdateWithoutUserInputSchema: z.ZodType<Prisma.VendorCustomersUpdateWithoutUserInput> = z.strictObject({
@@ -6222,6 +7013,45 @@ export const PushTokenUncheckedUpdateManyWithoutUserInputSchema: z.ZodType<Prism
   token: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
   platform: z.union([ z.lazy(() => PlatformSchema), z.lazy(() => EnumPlatformFieldUpdateOperationsInputSchema) ]).optional(),
   createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+});
+
+export const AuthTokenUpdateWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUpdateWithoutUserInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  tokenHash: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  type: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => EnumTokenTypeFieldUpdateOperationsInputSchema) ]).optional(),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  pendingPhone: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  usedAt: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+});
+
+export const AuthTokenUncheckedUpdateWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUncheckedUpdateWithoutUserInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  tokenHash: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  type: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => EnumTokenTypeFieldUpdateOperationsInputSchema) ]).optional(),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  pendingPhone: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  usedAt: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+});
+
+export const AuthTokenUncheckedUpdateManyWithoutUserInputSchema: z.ZodType<Prisma.AuthTokenUncheckedUpdateManyWithoutUserInput> = z.strictObject({
+  id: z.union([ z.uuid(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  tokenHash: z.union([ z.string(),z.lazy(() => StringFieldUpdateOperationsInputSchema) ]).optional(),
+  type: z.union([ z.lazy(() => TokenTypeSchema), z.lazy(() => EnumTokenTypeFieldUpdateOperationsInputSchema) ]).optional(),
+  payload: z.union([ z.lazy(() => NullableJsonNullValueInputSchema), InputJsonValueSchema ]).optional(),
+  pendingEmail: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  pendingPhone: z.union([ z.string(),z.lazy(() => NullableStringFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  expiresAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  usedAt: z.union([ z.coerce.date(),z.lazy(() => NullableDateTimeFieldUpdateOperationsInputSchema) ]).optional().nullable(),
+  createdAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
+  updatedAt: z.union([ z.coerce.date(),z.lazy(() => DateTimeFieldUpdateOperationsInputSchema) ]).optional(),
 });
 
 export const ProductCreateManyVendorInputSchema: z.ZodType<Prisma.ProductCreateManyVendorInput> = z.strictObject({
@@ -6782,6 +7612,68 @@ export const UserFindUniqueOrThrowArgsSchema: z.ZodType<Prisma.UserFindUniqueOrT
   select: UserSelectSchema.optional(),
   include: UserIncludeSchema.optional(),
   where: UserWhereUniqueInputSchema, 
+}).strict();
+
+export const AuthTokenFindFirstArgsSchema: z.ZodType<Prisma.AuthTokenFindFirstArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  where: AuthTokenWhereInputSchema.optional(), 
+  orderBy: z.union([ AuthTokenOrderByWithRelationInputSchema.array(), AuthTokenOrderByWithRelationInputSchema ]).optional(),
+  cursor: AuthTokenWhereUniqueInputSchema.optional(), 
+  take: z.number().optional(),
+  skip: z.number().optional(),
+  distinct: z.union([ AuthTokenScalarFieldEnumSchema, AuthTokenScalarFieldEnumSchema.array() ]).optional(),
+}).strict();
+
+export const AuthTokenFindFirstOrThrowArgsSchema: z.ZodType<Prisma.AuthTokenFindFirstOrThrowArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  where: AuthTokenWhereInputSchema.optional(), 
+  orderBy: z.union([ AuthTokenOrderByWithRelationInputSchema.array(), AuthTokenOrderByWithRelationInputSchema ]).optional(),
+  cursor: AuthTokenWhereUniqueInputSchema.optional(), 
+  take: z.number().optional(),
+  skip: z.number().optional(),
+  distinct: z.union([ AuthTokenScalarFieldEnumSchema, AuthTokenScalarFieldEnumSchema.array() ]).optional(),
+}).strict();
+
+export const AuthTokenFindManyArgsSchema: z.ZodType<Prisma.AuthTokenFindManyArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  where: AuthTokenWhereInputSchema.optional(), 
+  orderBy: z.union([ AuthTokenOrderByWithRelationInputSchema.array(), AuthTokenOrderByWithRelationInputSchema ]).optional(),
+  cursor: AuthTokenWhereUniqueInputSchema.optional(), 
+  take: z.number().optional(),
+  skip: z.number().optional(),
+  distinct: z.union([ AuthTokenScalarFieldEnumSchema, AuthTokenScalarFieldEnumSchema.array() ]).optional(),
+}).strict();
+
+export const AuthTokenAggregateArgsSchema: z.ZodType<Prisma.AuthTokenAggregateArgs> = z.object({
+  where: AuthTokenWhereInputSchema.optional(), 
+  orderBy: z.union([ AuthTokenOrderByWithRelationInputSchema.array(), AuthTokenOrderByWithRelationInputSchema ]).optional(),
+  cursor: AuthTokenWhereUniqueInputSchema.optional(), 
+  take: z.number().optional(),
+  skip: z.number().optional(),
+}).strict();
+
+export const AuthTokenGroupByArgsSchema: z.ZodType<Prisma.AuthTokenGroupByArgs> = z.object({
+  where: AuthTokenWhereInputSchema.optional(), 
+  orderBy: z.union([ AuthTokenOrderByWithAggregationInputSchema.array(), AuthTokenOrderByWithAggregationInputSchema ]).optional(),
+  by: AuthTokenScalarFieldEnumSchema.array(), 
+  having: AuthTokenScalarWhereWithAggregatesInputSchema.optional(), 
+  take: z.number().optional(),
+  skip: z.number().optional(),
+}).strict();
+
+export const AuthTokenFindUniqueArgsSchema: z.ZodType<Prisma.AuthTokenFindUniqueArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  where: AuthTokenWhereUniqueInputSchema, 
+}).strict();
+
+export const AuthTokenFindUniqueOrThrowArgsSchema: z.ZodType<Prisma.AuthTokenFindUniqueOrThrowArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  where: AuthTokenWhereUniqueInputSchema, 
 }).strict();
 
 export const VendorFindFirstArgsSchema: z.ZodType<Prisma.VendorFindFirstArgs> = z.object({
@@ -7450,6 +8342,60 @@ export const UserUpdateManyAndReturnArgsSchema: z.ZodType<Prisma.UserUpdateManyA
 
 export const UserDeleteManyArgsSchema: z.ZodType<Prisma.UserDeleteManyArgs> = z.object({
   where: UserWhereInputSchema.optional(), 
+  limit: z.number().optional(),
+}).strict();
+
+export const AuthTokenCreateArgsSchema: z.ZodType<Prisma.AuthTokenCreateArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  data: z.union([ AuthTokenCreateInputSchema, AuthTokenUncheckedCreateInputSchema ]),
+}).strict();
+
+export const AuthTokenUpsertArgsSchema: z.ZodType<Prisma.AuthTokenUpsertArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  where: AuthTokenWhereUniqueInputSchema, 
+  create: z.union([ AuthTokenCreateInputSchema, AuthTokenUncheckedCreateInputSchema ]),
+  update: z.union([ AuthTokenUpdateInputSchema, AuthTokenUncheckedUpdateInputSchema ]),
+}).strict();
+
+export const AuthTokenCreateManyArgsSchema: z.ZodType<Prisma.AuthTokenCreateManyArgs> = z.object({
+  data: z.union([ AuthTokenCreateManyInputSchema, AuthTokenCreateManyInputSchema.array() ]),
+  skipDuplicates: z.boolean().optional(),
+}).strict();
+
+export const AuthTokenCreateManyAndReturnArgsSchema: z.ZodType<Prisma.AuthTokenCreateManyAndReturnArgs> = z.object({
+  data: z.union([ AuthTokenCreateManyInputSchema, AuthTokenCreateManyInputSchema.array() ]),
+  skipDuplicates: z.boolean().optional(),
+}).strict();
+
+export const AuthTokenDeleteArgsSchema: z.ZodType<Prisma.AuthTokenDeleteArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  where: AuthTokenWhereUniqueInputSchema, 
+}).strict();
+
+export const AuthTokenUpdateArgsSchema: z.ZodType<Prisma.AuthTokenUpdateArgs> = z.object({
+  select: AuthTokenSelectSchema.optional(),
+  include: AuthTokenIncludeSchema.optional(),
+  data: z.union([ AuthTokenUpdateInputSchema, AuthTokenUncheckedUpdateInputSchema ]),
+  where: AuthTokenWhereUniqueInputSchema, 
+}).strict();
+
+export const AuthTokenUpdateManyArgsSchema: z.ZodType<Prisma.AuthTokenUpdateManyArgs> = z.object({
+  data: z.union([ AuthTokenUpdateManyMutationInputSchema, AuthTokenUncheckedUpdateManyInputSchema ]),
+  where: AuthTokenWhereInputSchema.optional(), 
+  limit: z.number().optional(),
+}).strict();
+
+export const AuthTokenUpdateManyAndReturnArgsSchema: z.ZodType<Prisma.AuthTokenUpdateManyAndReturnArgs> = z.object({
+  data: z.union([ AuthTokenUpdateManyMutationInputSchema, AuthTokenUncheckedUpdateManyInputSchema ]),
+  where: AuthTokenWhereInputSchema.optional(), 
+  limit: z.number().optional(),
+}).strict();
+
+export const AuthTokenDeleteManyArgsSchema: z.ZodType<Prisma.AuthTokenDeleteManyArgs> = z.object({
+  where: AuthTokenWhereInputSchema.optional(), 
   limit: z.number().optional(),
 }).strict();
 

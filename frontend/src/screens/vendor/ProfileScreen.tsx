@@ -42,7 +42,7 @@ const COLORS = {
 }
 
 const ProfileScreen = () => {
-  const { logout, sendOtp } = useAuthStore();
+  const { logout, user, requestAccountDeletion } = useAuthStore();
   const insets = useSafeAreaInsets();
   const { isTablet, gutter, ms } = useResponsive();
   const avatarSize = ms(92);
@@ -162,26 +162,32 @@ const ProfileScreen = () => {
   };
 
   const handleDeleteAccount = () => {
-    const phone = profile?.user?.phone;
-    if (!phone) {
-      Alert.alert('Error', 'Phone number not found. Please re-login and try again.');
+    if (!user?.emailVerified) {
+      Alert.alert(
+        'Verify your email first',
+        'A verified email address is required to confirm account deletion.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Verify Email', onPress: () => navigation.navigate('EmailVerification') },
+        ]
+      );
       return;
     }
     Alert.alert(
       'Delete account?',
-      'This permanently deletes your account, business profile, products, and data. An OTP will be sent to your phone to confirm.',
+      'We will email you a confirmation link. Opening that link permanently deletes your account, business profile, products, and data.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Send OTP',
+          text: 'Send confirmation email',
           style: 'destructive',
           onPress: async () => {
             setDeleting(true);
             try {
-              await sendOtp(phone, 'DELETE_ACCOUNT');
-              navigation.navigate('OtpVerification', { phone, purpose: 'DELETE_ACCOUNT' });
+              const res = await requestAccountDeletion();
+              Alert.alert('Check Your Email', res?.message ?? 'Open the link in your email to permanently delete your account.');
             } catch (error: any) {
-              Alert.alert('Could not send OTP', error?.message ?? 'Please try again.');
+              Alert.alert('Could not send confirmation email', error?.message ?? 'Please try again.');
             } finally {
               setDeleting(false);
             }
@@ -278,6 +284,21 @@ const ProfileScreen = () => {
 
           <View style={styles.infoRow}>
             <View style={styles.infoIcon}>
+              <Feather name="mail" size={15} color={COLORS.primaryText} />
+            </View>
+            <View style={styles.infoTextWrap}>
+              <Text style={styles.infoLabel}>Email</Text>
+              <Text style={styles.infoValue}>{user?.email || 'Not provided'}</Text>
+              <Text style={[styles.infoLabel, { marginTop: 4, color: user?.emailVerified ? '#15803D' : COLORS.danger }]}>
+                {user?.emailVerified ? 'Verified' : 'Not verified'}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.infoRow}>
+            <View style={styles.infoIcon}>
               <Feather name="map-pin" size={15} color={COLORS.primaryText} />
             </View>
             <View style={styles.infoTextWrap}>
@@ -286,6 +307,19 @@ const ProfileScreen = () => {
             </View>
           </View>
         </View>
+
+        {!user?.emailVerified ? (
+          <TouchableOpacity
+            style={styles.verifyButton}
+            onPress={() => navigation.navigate('EmailVerification')}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Verify email"
+          >
+            <Feather name="mail" size={16} color={COLORS.primaryText} />
+            <Text style={styles.verifyButtonText}>Verify your email</Text>
+          </TouchableOpacity>
+        ) : null}
 
         {/* Total Revenue entry */}
         <TouchableOpacity
@@ -622,6 +656,22 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: COLORS.textSecondary,
     fontWeight: '500',
+  },
+  verifyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primarySurface,
+    borderRadius: 12,
+    paddingVertical: 14,
+    marginBottom: 16,
+    ...SHADOWS.card,
+  },
+  verifyButtonText: {
+    color: COLORS.primaryText,
+    fontSize: 15,
+    fontWeight: '700',
   },
   logoutButton: {
     flexDirection: 'row',

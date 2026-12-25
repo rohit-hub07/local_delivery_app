@@ -12,7 +12,6 @@ import cors from "cors"
 import { Server } from "socket.io"
 import http from "http"
 import pushRouter from "./routes/push.notification.routes.js";
-import otpRouter from "./routes/otp.routes.js";
 
 dotenv.config();
 
@@ -66,6 +65,7 @@ app.use((req, res, next) => {
 
 
 app.use(express.json())
+app.use(express.urlencoded({ extended: false }))
 app.use(cookieParser())
 
 
@@ -105,10 +105,10 @@ app.get("/privacy-policy", (req: Request, res: Response) => {
     <h2>1. Information We Collect</h2>
     <h3>A. Personal Information Provided by You</h3>
     <ul>
-      <li><strong>User Identity &amp; Contact:</strong> Full Name, Phone Number, and Physical Delivery Address. Phone numbers are used as your primary account identifier and for authentication.</li>
+      <li><strong>User Identity &amp; Contact:</strong> Full Name, Phone Number, Email Address, and Physical Delivery Address. Phone numbers are used as your primary account identifier for sign-in, alongside a hashed password.</li>
       <li><strong>Vendor Details (for Vendors):</strong> Business name, business phone number, product catalog (pricing, units, descriptions), and optional shop/profile image.</li>
       <li><strong>Customer Subscriptions &amp; Orders:</strong> Subscription items, daily quantities, delivery dates, and adjustment requests (skip, pause, increase, decrease).</li>
-      <li><strong>Communication &amp; Verification:</strong> SMS verification codes (OTP) used to verify your phone number.</li>
+      <li><strong>Communication &amp; Verification:</strong> Email verification, password reset, and account deletion confirmation links sent via Brevo transactional email.</li>
     </ul>
 
     <h3>B. Device Permissions &amp; Technical Information</h3>
@@ -134,7 +134,7 @@ app.get("/privacy-policy", (req: Request, res: Response) => {
     <p>Your information is only shared:</p>
     <ul>
       <li><strong>Between Customer and Vendor:</strong> Necessary delivery details (name, delivery address, phone number, and items) are shared with the specific vendor you subscribe to.</li>
-      <li><strong>Service Providers:</strong> Google Firebase Cloud Messaging / Expo (push notifications), Cloudinary (image hosting), Neon / PostgreSQL (database), and SMS delivery providers for OTPs.</li>
+      <li><strong>Service Providers:</strong> Google Firebase Cloud Messaging / Expo (push notifications), Cloudinary (image hosting), Neon / PostgreSQL (database), and Brevo (transactional email).</li>
       <li><strong>Legal Requirements:</strong> If required by applicable law, court order, or governmental authority.</li>
     </ul>
 
@@ -145,7 +145,7 @@ app.get("/privacy-policy", (req: Request, res: Response) => {
     <p>You have full control over your information:</p>
     <ul>
       <li>You can update your name and address directly from the Profile section of the app.</li>
-      <li><strong>In the app:</strong> Open Profile, choose Delete account, request a verification code and confirm with Permanently delete account. This removes the account, linked subscriptions and requests, notification tokens, and any vendor profile, current shop image and products.</li>
+      <li><strong>In the app:</strong> Open Profile, choose Delete account, then confirm via the link emailed to your registered email address. This removes your account credentials and notification tokens; where business or historical subscription records exist, your personal details are anonymized so vendors retain their records.</li>
       <li><strong>Without the app:</strong> You can request permanent deletion of your account and all associated personal data by emailing <a href="mailto:contactus.helpinghandstech@zohomail.in">contactus.helpinghandstech@zohomail.in</a> with your registered phone number. Your data will be deleted within 30 days.</li>
     </ul>
 
@@ -172,7 +172,6 @@ app.use("/customer", vendorCustomers)
 app.use("/subscription", customerSubscriptionRouter)
 app.use("/request", requestRouter)
 app.use("/notification", pushRouter)
-app.use("/otp", otpRouter)
 
 
 server.listen(PORT, () => {

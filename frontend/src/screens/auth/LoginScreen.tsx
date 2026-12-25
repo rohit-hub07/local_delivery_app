@@ -15,71 +15,55 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
-// import { loginUser } from "../../api/auth.api";
+import AppLogo from "../../components/AppLogo";
 import { useAuthStore } from "../../context/vendorContext/AuthContext";
+import { normalizePhone } from "../../utils/phone";
 import { useResponsive } from "../../utils/responsive";
 import { COLORS, SHADOWS } from "../../theme/tokens";
 
 export default function LoginScreen({ navigation }: any) {
   const [phoneNumber, setPhoneNumber] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [secure, setSecure] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
-  const { sendOtp } = useAuthStore();
+  const { login } = useAuthStore();
   const { width, isTablet, isSmallDevice, gutter, maxWidth, rf, ms } =
     useResponsive();
 
-  // Responsive metrics (referenced to keep hook values live on rotation)
-  const contentWidth = Math.min(maxWidth, width);
-  void contentWidth;
   const iconSize = isSmallDevice ? ms(64) : ms(76);
-  const iconFontSize = rf(32);
   const titleFontSize = isSmallDevice ? rf(24) : rf(28);
   const subtitleFontSize = isSmallDevice ? rf(14) : rf(16);
   const buttonHeight = isSmallDevice ? ms(52) : ms(56);
+
   const handleLogin = async () => {
-    if (!phoneNumber.trim()) {
-      Alert.alert("Missing Number", "Please type your phone number to continue.");
+    const normalized = normalizePhone(phoneNumber);
+    if (!normalized) {
+      Alert.alert("Check Your Number", "Please enter a correct 10-digit phone number.");
       return;
     }
-
-    // 1. Remove spaces, hyphens, brackets, and periods
-    let normalizedNumber = phoneNumber.trim().replace(/[\s\-().]/g, "");
-
-    // 2. Automatically strip "+91" or "91" if present at the start
-    if (normalizedNumber.startsWith("+91")) {
-      normalizedNumber = normalizedNumber.slice(3);
-    } else if (normalizedNumber.startsWith("91") && normalizedNumber.length > 10) {
-      normalizedNumber = normalizedNumber.slice(2);
-    }
-
-    // 3. Validate that it is exactly a 10-digit Indian phone number
-    const phoneRegex = /^[6-9]\d{9}$/;
-
-    if (!phoneRegex.test(normalizedNumber)) {
-      Alert.alert("Check Your Number", "Please enter a correct 10-digit phone number.");
+    if (!password) {
+      Alert.alert("Missing Password", "Please enter your password.");
       return;
     }
 
     try {
       setLoading(true);
-      // Ask backend to send an OTP via Fast2SMS
-      await sendOtp(normalizedNumber, "LOGIN");
-
+      await login({ phone: normalized, password });
       Toast.show({
-        type: "info",
-        text1: "OTP Sent",
-        text2: "Please type the code we sent you.",
+        type: "success",
+        text1: "Welcome back!",
         position: "top",
         visibilityTime: 2000,
       });
-
-      navigation.navigate("OtpVerification", {
-        phone: normalizedNumber,
-        purpose: "LOGIN",
-      });
     } catch (error: any) {
+      const setupRequired = error?.message?.includes("password set before signing in");
+      if (setupRequired) {
+        navigation.navigate("AccountSetup", { phone: normalized });
+        return;
+      }
       Toast.show({
         type: "error",
-        text1: "Could Not Send Code",
+        text1: "Login Failed",
         text2: error.message || "Something went wrong. Please try again.",
         position: "top",
         visibilityTime: 3000,
@@ -110,27 +94,15 @@ export default function LoginScreen({ navigation }: any) {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.formInner}>
-            <View
-              style={[
-                styles.iconCircle,
-                {
-                  width: iconSize,
-                  height: iconSize,
-                  borderRadius: iconSize / 2,
-                },
-              ]}
-            >
-              <Text style={[styles.iconText, { fontSize: iconFontSize }]}>👋</Text>
-            </View>
+            <AppLogo size={iconSize} />
 
             <Text style={[styles.title, { fontSize: titleFontSize }]}>
               Welcome Back
             </Text>
             <Text style={[styles.subtitle, { fontSize: subtitleFontSize }]}>
-              Enter your phone number to log in
+              Enter your phone number and password to log in
             </Text>
 
-            {/* Phone Number Input Field */}
             <Text style={[styles.label, { fontSize: rf(15) }]}>
               Your Phone Number
             </Text>
@@ -151,9 +123,43 @@ export default function LoginScreen({ navigation }: any) {
                 maxLength={15}
               />
             </View>
-            <Text style={styles.helperText}></Text>
 
-            {/* Custom Login Button with Loader */}
+            <Text style={[styles.label, { fontSize: rf(15), marginTop: 18 }]}>
+              Password
+            </Text>
+            <View style={styles.passwordRow}>
+              <TextInput
+                style={[styles.input, styles.passwordInput, { fontSize: rf(17), padding: ms(14) }]}
+                placeholder="Enter your password"
+                placeholderTextColor={COLORS.inkMuted}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={secure}
+                editable={!loading}
+                autoCapitalize="none"
+              />
+              <TouchableOpacity
+                style={styles.eyeButton}
+                onPress={() => setSecure((prev) => !prev)}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.eyeText, { fontSize: rf(13) }]}>
+                  {secure ? "Show" : "Hide"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={styles.forgotLink}
+              onPress={() => !loading && navigation.navigate("ForgotPassword")}
+              disabled={loading}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.forgotText, { fontSize: rf(14) }]}>
+                Forgot password?
+              </Text>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={[
                 styles.primaryButton,
@@ -173,7 +179,6 @@ export default function LoginScreen({ navigation }: any) {
               )}
             </TouchableOpacity>
 
-            {/* Professional Navigation Link */}
             <TouchableOpacity
               style={styles.linkContainer}
               onPress={() => !loading && navigation.navigate("Signup")}
@@ -212,16 +217,6 @@ const styles = StyleSheet.create({
   formInner: {
     width: "100%",
   },
-  iconCircle: {
-    backgroundColor: COLORS.primarySoft,
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-    marginBottom: 18,
-  },
-  iconText: {
-    fontWeight: "700",
-  },
   title: {
     fontWeight: "800",
     marginBottom: 6,
@@ -233,7 +228,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: COLORS.inkSoft,
     textAlign: "center",
-    marginBottom: 36,
+    marginBottom: 30,
   },
   label: {
     fontWeight: "800",
@@ -257,6 +252,24 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: COLORS.ink,
   },
+  passwordRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  passwordInput: {
+    flex: 1,
+  },
+  eyeButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
+  },
+  eyeText: {
+    color: COLORS.primaryDark,
+    fontWeight: "700",
+  },
   input: {
     flex: 1,
     borderWidth: 1.5,
@@ -267,12 +280,15 @@ const styles = StyleSheet.create({
     color: COLORS.ink,
     letterSpacing: 0.5,
   },
-  helperText: {
-    fontSize: 13,
-    color: COLORS.inkMuted,
-    fontWeight: "600",
-    marginTop: 8,
-    marginBottom: 24,
+  forgotLink: {
+    alignSelf: "flex-end",
+    paddingVertical: 10,
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  forgotText: {
+    color: COLORS.primary,
+    fontWeight: "700",
   },
   primaryButton: {
     backgroundColor: COLORS.primary,
@@ -291,7 +307,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   linkContainer: {
-    marginTop: 28,
+    marginTop: 24,
     alignSelf: "stretch",
     alignItems: "center",
     paddingVertical: 10,

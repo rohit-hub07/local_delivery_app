@@ -1,4 +1,3 @@
-// src/api/auth.api.ts
 import { create } from "zustand"
 import { persist, createJSONStorage } from "zustand/middleware"
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -7,17 +6,19 @@ import { useVendorContextStore } from "./VendorContext"
 import { useSocketStore } from "../websocket/WebSocketStore";
 import { registerPushToken, unregisterPushToken } from "../../services/registerForPushToken";
 
-
-
 export type LoginTypes = {
   phone: string
+  password: string
 }
 
 export type SignupTypes = {
   name: string,
   phone: string,
+  email: string,
   role: string,
-  address: string
+  address: string,
+  password: string,
+  confirmPassword: string
 }
 
 export type UpdateProfileTypes = {
@@ -25,29 +26,28 @@ export type UpdateProfileTypes = {
   address?: string
 }
 
-export type OtpPurpose = "SIGNUP" | "LOGIN" | "CHANGE_PHONE" | "DELETE_ACCOUNT"
-
 export enum RoleTypes {
   VENDOR = "VENDOR",
   CUSTOMER = "CUSTOMER"
 }
 
-type User ={
+type User = {
   id: string,
   name: string,
   role: RoleTypes,
   phone: string,
   address: string,
+  email?: string | null,
+  emailVerified?: boolean,
 }
 
-interface AuthApiResponse{
+interface AuthApiResponse {
   message: string,
   success: boolean,
   user: User
 }
 
 interface AuthState {
-  // customerUserId: string | null,
   user: User | null,
   authUser: () => Promise<any>
   login: (credentials: LoginTypes) => Promise<any>
@@ -55,15 +55,22 @@ interface AuthState {
   updateProfile: (data: UpdateProfileTypes) => Promise<any>
   logout: () => Promise<any>
   deleteAccount: () => Promise<any>
-  sendOtp: (phone: string, purpose: OtpPurpose) => Promise<any>
-  verifyOtp: (phone: string, code: string, purpose: OtpPurpose) => Promise<any>
-  resendOtp: (phone: string, purpose: OtpPurpose) => Promise<any>
+  verifyEmail: (token: string) => Promise<any>
+  resendVerification: () => Promise<any>
+  forgotPassword: (phone: string) => Promise<any>
+  resetPassword: (token: string, password: string, confirmPassword: string) => Promise<any>
+  requestAccountDeletion: () => Promise<any>
+  confirmAccountDeletion: (token: string) => Promise<any>
+  requestAccountSetup: (phone: string, email: string) => Promise<any>
+  completeAccountSetup: (token: string, password: string, confirmPassword: string) => Promise<any>
 }
+
+const errorMessage = (error: any, fallback: string) =>
+  error?.response?.data?.message ?? error?.response?.data?.error ?? error?.message ?? fallback;
 
 export const useAuthStore = create<AuthState>()(
   persist(
     (set) => ({
-      // customerUserId: null,
       user: null,
       authUser: async () => {
         try {
@@ -76,51 +83,49 @@ export const useAuthStore = create<AuthState>()(
           return res.data;
         } catch (error: any) {
           useVendorContextStore.getState().resetVendorProfile()
-          set({ user: null }); // Reset state on error
-          const message = error?.response?.data?.message ?? error?.response?.data?.error ?? error.message ?? "Authentication failed";
-          throw new Error(message);
+          set({ user: null });
+          throw new Error(errorMessage(error, "Authentication failed"));
         }
       },
       login: async (credentials: LoginTypes) => {
         try {
           const res = await axiosInstance.post("/auth/login", {
-            phone: credentials.phone
+            phone: credentials.phone,
+            password: credentials.password,
           })
           if (res.data.user) {
             useVendorContextStore.getState().resetVendorProfile()
             set({ user: res.data.user })
             await registerPushToken()
           }
-
           return res.data
-
         } catch (error: any) {
-          set({ user: null }); // Reset state on error
-          const message = error?.response?.data?.message ?? error?.response?.data?.error ?? error.message ?? "Login failed";
-          throw new Error(message);
+          set({ user: null });
+          throw new Error(errorMessage(error, "Login failed"));
         }
       },
 
-      signup: async (credentails: SignupTypes) => {
+      signup: async (credentials: SignupTypes) => {
         try {
           const res = await axiosInstance.post("/auth/signup", {
-            name: credentails.name,
-            phone: credentails.phone,
-            role: credentails.role,
-            address: credentails.address
+            name: credentials.name,
+            phone: credentials.phone,
+            email: credentials.email,
+            role: credentials.role,
+            address: credentials.address,
+            password: credentials.password,
+            confirmPassword: credentials.confirmPassword,
           })
 
           if (res.data.user) {
             useVendorContextStore.getState().resetVendorProfile()
             set({ user: res.data.user })
-
             await registerPushToken();
           }
           return res.data
         } catch (error: any) {
-          set({ user: null }); // Reset state on error
-          const message = error?.response?.data?.message ?? error?.response?.data?.error ?? error.message ?? "Signup failed";
-          throw new Error(message);
+          set({ user: null });
+          throw new Error(errorMessage(error, "Signup failed"));
         }
       },
 
@@ -128,15 +133,11 @@ export const useAuthStore = create<AuthState>()(
         try {
           const res = await axiosInstance.patch("/auth/update-profile", data)
           if (res.data.user) {
-            // Only the edited fields come back; replace the cached user so the
-            // profile screen reflects the change immediately. Do NOT null the
-            // user on failure — a failed edit must not look like a logout.
             set({ user: res.data.user })
           }
           return res.data
         } catch (error: any) {
-          const message = error?.response?.data?.message ?? error?.response?.data?.error ?? error.message ?? "Failed to update profile";
-          throw new Error(message);
+          throw new Error(errorMessage(error, "Failed to update profile"));
         }
       },
 
@@ -145,17 +146,13 @@ export const useAuthStore = create<AuthState>()(
           await unregisterPushToken();
           const res = await axiosInstance.post("/auth/logout")
           if (res.data.success) {
-            // await CookieManager.clearAll(true)
             useVendorContextStore.getState().resetVendorProfile()
             set({ user: null })
             useSocketStore.getState().disconnectSocket()
             return res.data
           }
         } catch (error: any) {
-          // await CookieManager.clearAll(true)
-          useVendorContextStore.getState().resetVendorProfile()
-          const message = error?.response?.data?.message ?? error?.response?.data?.error ?? error.message ?? "Logout failed";
-          throw new Error(message);
+          throw new Error(errorMessage(error, "Logout failed"));
         } finally {
           await AsyncStorage.removeItem("auth-storage");
           useVendorContextStore.getState().resetVendorProfile()
@@ -165,57 +162,100 @@ export const useAuthStore = create<AuthState>()(
       },
 
       deleteAccount: async () => {
+        useVendorContextStore.getState().resetVendorProfile();
+        useSocketStore.getState().disconnectSocket();
+        await AsyncStorage.removeItem("auth-storage");
+        set({ user: null });
+      },
+
+      verifyEmail: async (token: string) => {
         try {
-          // Account deletion cascades to push tokens. Keep notifications intact on failure.
-          const res = await axiosInstance.delete("/auth/delete-account");
-          if (res.data?.success) {
+          const res = await axiosInstance.post("/auth/verify-email", { token });
+          if (res.data.success) {
+            set((state) => state.user ? { user: { ...state.user, emailVerified: true } } : state);
+          }
+          return res.data;
+        } catch (error: any) {
+          throw new Error(errorMessage(error, "Email verification failed"));
+        }
+      },
+
+      resendVerification: async () => {
+        try {
+          const res = await axiosInstance.post("/auth/resend-verification");
+          return res.data;
+        } catch (error: any) {
+          throw new Error(errorMessage(error, "Could not resend verification email"));
+        }
+      },
+
+      forgotPassword: async (phone: string) => {
+        try {
+          const res = await axiosInstance.post("/auth/forgot-password", { phone });
+          return res.data;
+        } catch (error: any) {
+          throw new Error(errorMessage(error, "Could not process password reset request"));
+        }
+      },
+
+      resetPassword: async (token: string, password: string, confirmPassword: string) => {
+        try {
+          const res = await axiosInstance.post("/auth/reset-password", { token, password, confirmPassword });
+          return res.data;
+        } catch (error: any) {
+          throw new Error(errorMessage(error, "Could not reset password"));
+        }
+      },
+
+      requestAccountDeletion: async () => {
+        try {
+          const res = await axiosInstance.post("/auth/request-account-deletion");
+          return res.data;
+        } catch (error: any) {
+          throw new Error(errorMessage(error, "Could not request account deletion"));
+        }
+      },
+
+      confirmAccountDeletion: async (token: string) => {
+        try {
+          const res = await axiosInstance.post("/auth/confirm-account-deletion", { token });
+          if (res.data.success) {
             useVendorContextStore.getState().resetVendorProfile();
             useSocketStore.getState().disconnectSocket();
             await AsyncStorage.removeItem("auth-storage");
             set({ user: null });
-            return res.data;
           }
-          throw new Error(res.data?.message ?? "Failed to delete account");
+          return res.data;
         } catch (error: any) {
-          const message = error?.response?.data?.message ?? error?.response?.data?.error ?? error.message ?? "Failed to delete account";
-          throw new Error(message);
+          throw new Error(errorMessage(error, "Could not confirm account deletion"));
         }
       },
 
-      sendOtp: async (phone: string, purpose: OtpPurpose) => {
+      requestAccountSetup: async (phone: string, email: string) => {
         try {
-          console.log("-------------------------")
-          // Send OTP is an unauthenticated gateway endpoint
-          const res = await axiosInstance.post("/otp/send", { phone, purpose });
+          const res = await axiosInstance.post("/auth/request-account-setup", { phone, email });
           return res.data;
         } catch (error: any) {
-          const message = error?.response?.data?.message ?? error.message ?? "Failed to send OTP.";
-          throw new Error(message);
+          throw new Error(errorMessage(error, "Could not start account setup"));
         }
       },
 
-      verifyOtp: async (phone: string, code: string, purpose: OtpPurpose) => {
+      completeAccountSetup: async (token: string, password: string, confirmPassword: string) => {
         try {
-          const res = await axiosInstance.post("/otp/verify", { phone, code, purpose });
+          const res = await axiosInstance.post("/auth/complete-account-setup", { token, password, confirmPassword });
+          if (res.data.user) {
+            useVendorContextStore.getState().resetVendorProfile()
+            set({ user: res.data.user })
+            await registerPushToken();
+          }
           return res.data;
         } catch (error: any) {
-          const message = error?.response?.data?.message ?? error.message ?? "OTP Verification failed.";
-          throw new Error(message);
+          throw new Error(errorMessage(error, "Could not complete account setup"));
         }
       },
-
-      resendOtp: async (phone: string, purpose: OtpPurpose) => {
-        try {
-          const res = await axiosInstance.post("/otp/resend", { phone, purpose });
-          return res.data;
-        } catch (error: any) {
-          const message = error?.response?.data?.message ?? error.message ?? "Failed to resend OTP.";
-          throw new Error(message);
-        }
-      }
     }),
     {
       name: "auth-storage",
-      storage: createJSONStorage(() => AsyncStorage), // Tells Zustand to use device disk space
+      storage: createJSONStorage(() => AsyncStorage),
     }
   ))

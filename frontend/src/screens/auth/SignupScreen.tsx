@@ -15,87 +15,78 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
+import AppLogo from "../../components/AppLogo";
 import { useAuthStore } from "../../context/vendorContext/AuthContext";
+import { normalizePhone } from "../../utils/phone";
 import { useResponsive } from "../../utils/responsive";
 import { COLORS, SHADOWS } from "../../theme/tokens";
 
 export default function SignupScreen({ navigation }: any) {
-  // Form states
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [address, setAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [secure, setSecure] = useState(true);
   const [role, setRole] = useState<"CUSTOMER" | "VENDOR">("CUSTOMER");
   const [loading, setLoading] = useState(false);
-  const { sendOtp } = useAuthStore();
+  const { signup } = useAuthStore();
   const { width, isTablet, isSmallDevice, gutter, maxWidth, rf, ms } =
     useResponsive();
 
-  const contentWidth = Math.min(maxWidth, width);
-  void contentWidth;
   const iconSize = isSmallDevice ? ms(64) : ms(76);
   const titleFontSize = isSmallDevice ? rf(24) : rf(28);
   const subtitleFontSize = isSmallDevice ? rf(14) : rf(16);
   const buttonHeight = isSmallDevice ? ms(52) : ms(56);
 
   const handleSignup = async () => {
-    if (!name.trim()) {
+    if (!name.trim() || name.trim().length < 2) {
       Alert.alert("Missing Info", "Please enter your full name.");
       return;
     }
-    if (!phone.trim()) {
-      Alert.alert("Missing Info", "Please enter your phone number.");
-      return;
-    }
-    if (!address.trim()) {
-      Alert.alert("Missing Info", "Please enter your address.");
-      return;
-    }
-
-    // 1. Remove spaces, hyphens, brackets, and periods
-    let normalizedNumber = phone.trim().replace(/[\s\-().]/g, "");
-
-    // 2. Automatically strip "+91" or "91" if present at the start
-    if (normalizedNumber.startsWith("+91")) {
-      normalizedNumber = normalizedNumber.slice(3);
-    } else if (normalizedNumber.startsWith("91") && normalizedNumber.length > 10) {
-      normalizedNumber = normalizedNumber.slice(2);
-    }
-
-    // 3. Validate that it is exactly a 10-digit Indian phone number
-    const phoneRegex = /^[6-9]\d{9}$/;
-
-    if (!phoneRegex.test(normalizedNumber)) {
+    const normalizedPhone = normalizePhone(phone);
+    if (!normalizedPhone) {
       Alert.alert("Check Your Number", "Please enter a correct 10-digit phone number.");
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      Alert.alert("Check Your Email", "Please enter a valid email address.");
+      return;
+    }
+    if (!address.trim() || address.trim().length < 2) {
+      Alert.alert("Missing Info", "Please enter your address.");
+      return;
+    }
+    if (password.length < 8) {
+      Alert.alert("Check Password", "Password must be at least 8 characters long.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      Alert.alert("Check Password", "Passwords do not match.");
+      return;
+    }
 
-    // 4. Send OTP first
     try {
       setLoading(true);
-      await sendOtp(normalizedNumber, "SIGNUP");
-
-      Toast.show({
-        type: "info",
-        text1: "OTP Sent",
-        text2: "Please type the code we sent you.",
-        position: "top",
-        visibilityTime: 2000,
+      await signup({
+        name: name.trim(),
+        phone: normalizedPhone,
+        email: email.trim().toLowerCase(),
+        role,
+        address: address.trim(),
+        password,
+        confirmPassword,
       });
-
-      navigation.navigate("OtpVerification", {
-        phone: normalizedNumber,
-        purpose: "SIGNUP",
-        signupData: {
-          name: name.trim(),
-          phone: normalizedNumber,
-          role: role,
-          address: address.trim(),
-        },
-      });
+      Alert.alert(
+        "Check Your Email",
+        "Open the verification link we sent to finish creating your account. Your account is created only after you verify your email.",
+        [{ text: "OK", onPress: () => navigation.navigate("Login") }]
+      );
     } catch (error: any) {
       Toast.show({
         type: "error",
-        text1: "Could Not Send Code",
+        text1: "Could Not Create Account",
         text2: error.message || "Something went wrong. Please try again.",
         position: "top",
         visibilityTime: 3000,
@@ -125,18 +116,7 @@ export default function SignupScreen({ navigation }: any) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View
-            style={[
-              styles.iconCircle,
-              {
-                width: iconSize,
-                height: iconSize,
-                borderRadius: iconSize / 2,
-              },
-            ]}
-          >
-            <Text style={[styles.iconText, { fontSize: rf(32) }]}>📝</Text>
-          </View>
+          <AppLogo size={iconSize} />
           <Text style={[styles.title, { fontSize: titleFontSize }]}>
             Create Your Account
           </Text>
@@ -144,7 +124,6 @@ export default function SignupScreen({ navigation }: any) {
             It only takes a minute
           </Text>
 
-          {/* Full Name */}
           <Text style={[styles.label, { fontSize: rf(15) }]}>Full Name</Text>
           <TextInput
             style={[styles.input, { fontSize: rf(17), padding: ms(14) }]}
@@ -156,7 +135,6 @@ export default function SignupScreen({ navigation }: any) {
             editable={!loading}
           />
 
-          {/* Phone Number */}
           <Text style={[styles.label, { fontSize: rf(15) }]}>Phone Number</Text>
           <View style={styles.inputRow}>
             <View style={styles.countryCodeBox}>
@@ -180,7 +158,19 @@ export default function SignupScreen({ navigation }: any) {
             />
           </View>
 
-          {/* Address */}
+          <Text style={[styles.label, { fontSize: rf(15) }]}>Email Address</Text>
+          <TextInput
+            style={[styles.input, { fontSize: rf(17), padding: ms(14) }]}
+            placeholder="you@example.com"
+            placeholderTextColor={COLORS.inkMuted}
+            value={email}
+            onChangeText={setEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!loading}
+          />
+
           <Text style={[styles.label, { fontSize: rf(15) }]}>Your Address</Text>
           <TextInput
             style={[
@@ -197,7 +187,41 @@ export default function SignupScreen({ navigation }: any) {
             editable={!loading}
           />
 
-          {/* Role Toggle Switch Component */}
+          <Text style={[styles.label, { fontSize: rf(15) }]}>Password</Text>
+          <View style={styles.passwordRow}>
+            <TextInput
+              style={[styles.input, styles.inputFlex, { fontSize: rf(17), padding: ms(14) }]}
+              placeholder="At least 8 characters"
+              placeholderTextColor={COLORS.inkMuted}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={secure}
+              autoCapitalize="none"
+              editable={!loading}
+            />
+            <TouchableOpacity
+              style={styles.eyeButton}
+              onPress={() => setSecure((prev) => !prev)}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.eyeText, { fontSize: rf(13) }]}>
+                {secure ? "Show" : "Hide"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <Text style={[styles.label, { fontSize: rf(15) }]}>Confirm Password</Text>
+          <TextInput
+            style={[styles.input, { fontSize: rf(17), padding: ms(14) }]}
+            placeholder="Re-enter your password"
+            placeholderTextColor={COLORS.inkMuted}
+            value={confirmPassword}
+            onChangeText={setConfirmPassword}
+            secureTextEntry={secure}
+            autoCapitalize="none"
+            editable={!loading}
+          />
+
           <Text style={[styles.label, { fontSize: rf(15) }]}>I am a...</Text>
           <View style={styles.toggleContainer}>
             <TouchableOpacity
@@ -210,7 +234,7 @@ export default function SignupScreen({ navigation }: any) {
               activeOpacity={0.8}
               disabled={loading}
             >
-              <Text style={[styles.toggleIcon, { fontSize: rf(24) }]}>🛒</Text>
+              <Text style={[styles.toggleIcon, { fontSize: rf(24) }]}>C</Text>
               <Text
                 style={[
                   styles.toggleText,
@@ -240,7 +264,7 @@ export default function SignupScreen({ navigation }: any) {
               activeOpacity={0.8}
               disabled={loading}
             >
-              <Text style={[styles.toggleIcon, { fontSize: rf(24) }]}>🏪</Text>
+              <Text style={[styles.toggleIcon, { fontSize: rf(24) }]}>V</Text>
               <Text
                 style={[
                   styles.toggleText,
@@ -261,7 +285,6 @@ export default function SignupScreen({ navigation }: any) {
             </TouchableOpacity>
           </View>
 
-          {/* Submit Button */}
           <TouchableOpacity
             style={[
               styles.submitButton,
@@ -281,7 +304,6 @@ export default function SignupScreen({ navigation }: any) {
             )}
           </TouchableOpacity>
 
-          {/* Navigation Link */}
           <TouchableOpacity
             style={styles.linkButton}
             onPress={() => !loading && navigation.navigate("Login")}
@@ -315,16 +337,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.bg,
-  },
-  iconCircle: {
-    backgroundColor: COLORS.primarySoft,
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-    marginBottom: 18,
-  },
-  iconText: {
-    fontWeight: "700",
   },
   title: {
     fontWeight: "800",
@@ -361,6 +373,22 @@ const styles = StyleSheet.create({
   countryCodeText: {
     fontWeight: "700",
     color: COLORS.ink,
+  },
+  passwordRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 18,
+  },
+  eyeButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
+  },
+  eyeText: {
+    color: COLORS.primaryDark,
+    fontWeight: "700",
   },
   input: {
     borderWidth: 1.5,
