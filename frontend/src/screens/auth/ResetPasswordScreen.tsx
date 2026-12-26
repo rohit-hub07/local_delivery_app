@@ -12,6 +12,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import AppLogo from "../../components/AppLogo";
 import { useAuthStore } from "../../context/vendorContext/AuthContext";
 import { COLORS } from "../../theme/tokens";
 import { authScreenStyles as styles } from "./authStyles";
@@ -63,9 +64,7 @@ export default function ResetPasswordScreen({ route, navigation, token: tokenPro
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.bg} />
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={[styles.content, { maxWidth: 520, width: "100%", alignSelf: "center" }]} keyboardShouldPersistTaps="handled">
-          <View style={styles.iconCircle}>
-            <Text style={styles.iconText}>OA</Text>
-          </View>
+          <AppLogo />
 
           <Text style={styles.title}>Set a New Password</Text>
           <Text style={styles.subtitle}>Choose a strong password of at least 8 characters for your account.</Text>

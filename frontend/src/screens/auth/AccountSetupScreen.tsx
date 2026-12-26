@@ -12,6 +12,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import AppLogo from "../../components/AppLogo";
 import { useAuthStore } from "../../context/vendorContext/AuthContext";
 import { normalizePhone } from "../../utils/phone";
 import { COLORS } from "../../theme/tokens";
@@ -89,9 +90,7 @@ export default function AccountSetupScreen({ route, navigation, phone: phoneProp
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.bg} />
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={[styles.content, { maxWidth: 520, width: "100%", alignSelf: "center" }]} keyboardShouldPersistTaps="handled">
-          <View style={styles.iconCircle}>
-            <Text style={styles.iconText}>OA</Text>
-          </View>
+          <AppLogo />
           <Text style={styles.title}>{token ? "Choose a Password" : "Finish Account Setup"}</Text>
           <Text style={styles.subtitle}>
             {token
