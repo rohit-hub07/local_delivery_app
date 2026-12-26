@@ -57,7 +57,7 @@ interface AuthState {
   deleteAccount: () => Promise<any>
   verifyEmail: (token: string) => Promise<any>
   resendVerification: () => Promise<any>
-  forgotPassword: (phone: string) => Promise<any>
+  forgotPassword: (email: string) => Promise<any>
   resetPassword: (token: string, password: string, confirmPassword: string) => Promise<any>
   requestAccountDeletion: () => Promise<any>
   confirmAccountDeletion: (token: string) => Promise<any>
@@ -189,9 +189,9 @@ export const useAuthStore = create<AuthState>()(
         }
       },
 
-      forgotPassword: async (phone: string) => {
+      forgotPassword: async (email: string) => {
         try {
-          const res = await axiosInstance.post("/auth/forgot-password", { phone });
+          const res = await axiosInstance.post("/auth/forgot-password", { email });
           return res.data;
         } catch (error: any) {
           throw new Error(errorMessage(error, "Could not process password reset request"));
