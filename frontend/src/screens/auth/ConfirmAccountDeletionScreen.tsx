@@ -9,6 +9,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import AppLogo from "../../components/AppLogo";
 import { useAuthStore } from "../../context/vendorContext/AuthContext";
 import { COLORS } from "../../theme/tokens";
 import { authScreenStyles as styles } from "./authStyles";
@@ -61,9 +62,7 @@ export default function ConfirmAccountDeletionScreen({ route, navigation, token:
     <SafeAreaView style={styles.container} edges={["top", "left", "right", "bottom"]}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.bg} />
       <ScrollView contentContainerStyle={[styles.content, { maxWidth: 520, width: "100%", alignSelf: "center" }]}>
-        <View style={[styles.iconCircle, { backgroundColor: "#FEE2E2" }]}>
-          <Text style={[styles.iconText, { color: "#DC2626" }]}>OA</Text>
-        </View>
+        <AppLogo />
 
         <Text style={styles.title}>Confirm Account Deletion</Text>
         <Text style={styles.subtitle}>
