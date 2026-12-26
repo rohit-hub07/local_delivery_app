@@ -27,12 +27,12 @@ import {
 } from "../services/email.service.js";
 
 const VerifyEmailSchema = z.object({ token: TokenSchema });
-const ForgotPasswordSchema = z.object({ phone: PhoneSchema });
+const ForgotPasswordSchema = z.object({ email: EmailSchema });
 const ResetPasswordSchema = z.object({ token: TokenSchema }).and(PasswordConfirmationSchema);
 const AccountSetupRequestSchema = z.object({ phone: PhoneSchema, email: EmailSchema });
 
 const GENERIC_FORGOT_RESPONSE =
-  "If an account exists for this phone number with a verified email, we've sent password reset instructions.";
+  "If an account exists for this email address and it is verified, we've sent password reset instructions.";
 const GENERIC_SETUP_RESPONSE =
   "If this phone number needs account setup, we've sent instructions to the registered email.";
 
@@ -182,9 +182,9 @@ export const forgotPasswordController = async (req: Request, res: Response) => {
       });
     }
 
-    const phone = normalizePhone(parsed.data.phone)!;
+    const email = parsed.data.email.trim().toLowerCase();
     const user = await db.user.findUnique({
-      where: { phone },
+      where: { email },
       select: { id: true, name: true, email: true, emailVerified: true, passwordHash: true },
     });
 

@@ -31,6 +31,8 @@ const userRouter = express.Router();
 
 const byIpAndPhone = (req: express.Request) =>
   `${req.ip || "unknown"}:${normalizePhone(req.body?.phone) || ""}`;
+const byIpAndEmail = (req: express.Request) =>
+  `${req.ip || "unknown"}:${String(req.body?.email || "").trim().toLowerCase()}`;
 const byUser = (req: express.Request) => req.user?.id || "unknown";
 
 userRouter.get("/app-link/verify-email", verifyEmailLinkController);
@@ -58,7 +60,7 @@ userRouter.post(
 
 userRouter.post(
   "/forgot-password",
-  rateLimit({ windowMs: 15 * 60 * 1000, max: 5, keyPrefix: "forgot-password", keyFn: byIpAndPhone }),
+  rateLimit({ windowMs: 15 * 60 * 1000, max: 5, keyPrefix: "forgot-password", keyFn: byIpAndEmail }),
   forgotPasswordController
 );
 

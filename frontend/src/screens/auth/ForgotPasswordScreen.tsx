@@ -14,20 +14,19 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import AppLogo from "../../components/AppLogo";
 import { useAuthStore } from "../../context/vendorContext/AuthContext";
-import { normalizePhone } from "../../utils/phone";
 import { COLORS } from "../../theme/tokens";
 import { authScreenStyles as styles } from "./authStyles";
 
 export default function ForgotPasswordScreen({ navigation }: any) {
-  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const { forgotPassword } = useAuthStore();
 
   const handleSubmit = async () => {
-    const normalized = normalizePhone(phone);
-    if (!normalized) {
-      Alert.alert("Check Your Number", "Please enter a correct 10-digit phone number.");
+    const normalized = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      Alert.alert("Check Your Email", "Please enter a valid email address.");
       return;
     }
 
@@ -35,7 +34,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
       setLoading(true);
       const res = await forgotPassword(normalized);
       setSent(true);
-      Alert.alert("Check Your Email", res?.message || "If an account exists for this number with a verified email, we've sent reset instructions.");
+      Alert.alert("Check Your Email", res?.message || "If an account exists for this email address and it is verified, we've sent reset instructions.");
     } catch (error: any) {
       Alert.alert("Could Not Process Request", error.message || "Please try again.");
     } finally {
@@ -52,29 +51,25 @@ export default function ForgotPasswordScreen({ navigation }: any) {
 
           <Text style={styles.title}>Forgot Password</Text>
           <Text style={styles.subtitle}>
-            Enter your registered phone number. If your email is verified, we&apos;ll send a password reset link to your registered email address.
+            Enter your registered email address. If your email is verified, we&apos;ll send a password reset link to it.
           </Text>
 
-          <Text style={styles.label}>Your Phone Number</Text>
-          <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
-            <View style={{ borderWidth: 1.5, borderColor: COLORS.border, borderRadius: 14, paddingHorizontal: 14, height: 52, backgroundColor: COLORS.inputBg, justifyContent: "center" }}>
-              <Text style={{ fontWeight: "700", color: COLORS.ink }}>+91</Text>
-            </View>
-            <TextInput
-              style={[styles.input, { flex: 1 }]}
-              placeholder="10-digit number"
-              placeholderTextColor={COLORS.inkMuted}
-              value={phone}
-              onChangeText={setPhone}
-              keyboardType="phone-pad"
-              editable={!loading}
-              maxLength={15}
-            />
-          </View>
+          <Text style={styles.label}>Your Email Address</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="you@example.com"
+            placeholderTextColor={COLORS.inkMuted}
+            value={email}
+            onChangeText={setEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!loading}
+          />
 
           {sent ? (
             <Text style={[styles.helper, { color: COLORS.success, marginBottom: 16 }]}>
-              If an account exists for this phone number with a verified email, reset instructions are on their way.
+              If an account exists for this email address and it is verified, reset instructions are on their way.
             </Text>
           ) : null}
 
