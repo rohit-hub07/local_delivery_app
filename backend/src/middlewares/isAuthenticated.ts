@@ -1,8 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import dotenv from "dotenv";
 import { db } from "../libs/db.js";
-dotenv.config();
 
 interface CustomJwt {
   id: string;

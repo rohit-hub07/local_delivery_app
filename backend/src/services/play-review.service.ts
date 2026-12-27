@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { normalizePhone } from "../utils/phone.js";
 
 export const customerReviewPhone =

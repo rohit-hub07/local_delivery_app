@@ -3,6 +3,7 @@ import { z } from "zod"
 import { db } from "../libs/db.js"
 import type { Requests } from "../generated/zod/index.js"
 import { sendNotification } from "../services/notification.service.js"
+import { emitToUser } from "../services/realtime.service.js"
 import { SubscriptionService } from "../services/subscription.service.js"
 
 const RequestSchema = z.object({
@@ -188,7 +189,7 @@ export const customerRequest = async (req: Request, res: Response) => {
     }
 
     if (product.vendorId) {
-      req.io.to(product.vendorId).emit("new_request_created", newRequest)
+      emitToUser(product.vendorId, "new_request_created", newRequest)
     }
 
     const vendor = await db.vendor.findUnique({
@@ -349,7 +350,7 @@ export const vendorResponse = async (req: Request, res: Response) => {
     console.log("UpdatedRequest: ", updatedRequest)
     const userId = request.vendorCustomers.user.id
     if (userId) {
-      req.io.to(userId).emit("vendor_update_response", updatedRequest)
+      emitToUser(userId, "vendor_update_response", updatedRequest)
     }
 
     const vendorName = req.vendor?.businessName;
@@ -454,7 +455,7 @@ export const cancelCustomerRequest = async (req: Request, res: Response) => {
     await db.requests.delete({ where: { id: requestId } })
 
     // Remove it from the vendor's list in real time.
-    req.io.to(request.vendorCustomers.vendorId).emit("request_cancelled", {
+    emitToUser(request.vendorCustomers.vendorId, "request_cancelled", {
       requestId,
       productId: request.productId,
       productName: request.product?.productName,

@@ -1,6 +1,7 @@
 import { Request, Response } from "express"
 import { z } from "zod"
 import { db } from "../libs/db.js";
+import { emitToUser } from "../services/realtime.service.js";
 
 // Product creation is validated with an explicit schema (rather than the
 // generated ProductSchema) so price validation lives alongside the other
@@ -72,7 +73,7 @@ export const addProduct = async (req: Request, res: Response) => {
       }
     })
     customerIds.forEach((customer) =>{
-      req.io.to(customer.customerId).emit("Updated_Product_response", newProduct)
+      emitToUser(customer.customerId, "Updated_Product_response", newProduct)
     })
 
     if (!newProduct) {
@@ -184,7 +185,7 @@ export const updateProduct = async (req: Request, res: Response) => {
       select: { customerId: true },
     })
     customers.forEach((customer) => {
-      req.io.to(customer.customerId).emit("Updated_Product_response", updatedProduct)
+      emitToUser(customer.customerId, "Updated_Product_response", updatedProduct)
     })
 
     return res.status(200).json({
@@ -245,7 +246,7 @@ export const removeProduct = async (req: Request, res: Response) => {
     })
 
     customers.forEach((customer) =>{
-      req.io.to(customer.customerId).emit("update_vendor_product",{
+      emitToUser(customer.customerId, "update_vendor_product", {
         action: "DELETE",
         productId: product.id
       })

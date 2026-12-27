@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { APP_LOGO_DATA_URI } from "../assets/app-logo.js";
 import type { Request, Response } from "express";
 import { db } from "../libs/db.js";
 import { clearAuthCookie } from "../utils/auth-cookie.js";
@@ -8,15 +6,6 @@ import { AuthTokenError, hashToken } from "../services/auth-token.service.js";
 import { AccountDeletionUserNotFoundError, deleteAccountByToken } from "../services/account-deletion.service.js";
 import { createUserFromPendingSignup, PendingSignupConflictError } from "../services/pending-signup.service.js";
 import { buildAppUrl, buildIntentUrl, buildLegacyAppUrl, isAllowedAppLinkPath } from "../utils/app-links.js";
-
-const APP_LOGO_DATA_URI = (() => {
-  const logoPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../assets/oAaGaya.png");
-  try {
-    return `data:image/png;base64,${readFileSync(logoPath).toString("base64")}`;
-  } catch {
-    return "";
-  }
-})();
 
 const APP_LOGO_HTML = APP_LOGO_DATA_URI
   ? `<img src="${APP_LOGO_DATA_URI}" alt="OAaGaya" style="width:60px;height:60px;object-fit:contain;">`
@@ -236,7 +225,7 @@ export async function verifyEmailLinkController(req: Request, res: Response): Pr
       renderStatusPage("Email verified", "Your email has been verified. You can now go back to the app.", true)
     );
   } catch (error) {
-    console.error("Email verification link failed");
+    console.error("Email verification link failed", error);
     return res.status(500).type("html").send(
       renderStatusPage("Something went wrong", "Please try again later or request a new link in the app.", false)
     );

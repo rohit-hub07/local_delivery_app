@@ -5,8 +5,17 @@
   "main": "index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "dev:socket": "tsx watch src/socket-server.ts",
+    "dev:local": "node scripts/dev-local.mjs",
+    "dev:worker": "node scripts/dev-worker.mjs",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "build:worker": "wrangler deploy --dry-run",
+    "start": "node dist/index.js",
+    "start:socket": "node dist/socket-server.js",
+    "test": "tsx --test tests/*.test.mjs",
+    "deploy": "wrangler deploy",
+    "preview": "node scripts/dev-worker.mjs",
+    "types": "wrangler types"
   },
   "keywords": [],
   "author": "",
@@ -40,6 +49,7 @@
     "prisma": "^7.9.0",
     "prisma-zod-generator": "^2.1.4",
     "tsx": "^4.23.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "wrangler": "^4.177.0"
   }
 }

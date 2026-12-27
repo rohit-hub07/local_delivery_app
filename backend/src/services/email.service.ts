@@ -1,7 +1,4 @@
-import dotenv from "dotenv";
 import { buildEmailLink, isAllowedAppLinkPath } from "../utils/app-links.js";
-
-dotenv.config();
 
 interface EmailRecipient {
   to: string;

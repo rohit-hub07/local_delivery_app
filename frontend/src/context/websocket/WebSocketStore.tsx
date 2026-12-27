@@ -99,7 +99,7 @@ export const useSocketStore = create<SocketStore>()((set, get) => ({
   initCustomerSocket: async (userId: string, isVendor = false) => {
     if (get().socket) return
 
-    const socket = io(process.env.EXPO_PUBLIC_BACKEND_URL, {
+    const socket = io(process.env.EXPO_PUBLIC_SOCKET_URL || process.env.EXPO_PUBLIC_BACKEND_URL, {
       transports: ["websocket"],
       autoConnect: true
     })

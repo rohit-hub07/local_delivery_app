@@ -3,6 +3,7 @@ import { z } from "zod"
 import { db } from "../libs/db.js"
 import { SubscriptionService, type CalendarDay, type SubscriptionStats } from "../services/subscription.service.js"
 import { sendNotification } from "../services/notification.service.js"
+import { emitToUser } from "../services/realtime.service.js"
 
 const SubscriptionSchema = z.object({
   productId: z.string(),
@@ -166,7 +167,7 @@ export const subscribeProduct = async (req: Request, res: Response) => {
     );
 
 
-    req.io.to(product.vendorId).emit("customer_subscribed_product", newSubscription)
+    emitToUser(product.vendorId, "customer_subscribed_product", newSubscription)
 
     return res.status(201).json({
       message: "Subscribed to the product successfully!",
@@ -297,12 +298,12 @@ export const unsubscribeProduct = async (req: Request, res: Response) => {
         include: { product: { select: { productName: true } } },
       })
       for (const r of rejectedRequests) {
-        req.io.to(user.id).emit("vendor_update_response", {
+        emitToUser(user.id, "vendor_update_response", {
           ...r,
           productName: r.product?.productName,
         })
       }
-      req.io.to(product.vendorId).emit("requests_auto_rejected", {
+      emitToUser(product.vendorId, "requests_auto_rejected", {
         productId,
         count: rejectedRequests.length,
       })
@@ -325,7 +326,7 @@ export const unsubscribeProduct = async (req: Request, res: Response) => {
       },
     })
 
-    req.io.to(product.vendorId).emit("customer_unsubcribed_product", {
+    emitToUser(product.vendorId, "customer_unsubcribed_product", {
       ...subscription,
       status: "STOPPED",
       endDate,

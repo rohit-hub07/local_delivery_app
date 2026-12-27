@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
 process.env.DATABASE_URL = "postgresql://localhost:1/unused";
+process.env.JWT_SECRET = "test-jwt-secret";
 process.env.CLOUDINARY_CLOUD_NAME = "test-cloud";
 process.env.CLOUDINARY_API_KEY = "test";
 process.env.CLOUDINARY_API_SECRET = "test";

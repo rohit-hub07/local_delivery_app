@@ -4,6 +4,7 @@ import { Request, Response } from "express"
 import { VendorCustomersSchema } from "../generated/zod/index.js"
 import { db } from "../libs/db.js";
 import { sendNotification } from "../services/notification.service.js";
+import { emitToUser } from "../services/realtime.service.js";
 
 
 
@@ -100,7 +101,7 @@ export const addCustomers = async (req: Request, res: Response) => {
     }
     const vendorProfile = newCustomer.vendor
 
-    req.io.to(user.id).emit("vendor_added_customer", vendorProfile)
+    emitToUser(user.id, "vendor_added_customer", vendorProfile)
 
     //send notification to the customer
     await sendNotification(user.id,`You've been added as a customer`,`${vendorProfile.businessName} added you as their customer.`);
@@ -165,10 +166,9 @@ export const removeCustomer = async (req: Request, res: Response) => {
     )
 
     // update the customer instantly after getting removed
-    req.io.to(customer.id).emit("customer_removed", {
+    emitToUser(customer.id, "customer_removed", {
       vendorId: vendorId,
-    }
-    )
+    })
 
     await sendNotification(
       customer.id,
