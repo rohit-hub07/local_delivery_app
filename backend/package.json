@@ -15,7 +15,7 @@
     "test": "tsx --test tests/*.test.mjs",
     "deploy": "wrangler deploy",
     "preview": "node scripts/dev-worker.mjs",
-    "types": "wrangler types"
+    "types": "wrangler types src/worker-configuration.d.ts"
   },
   "keywords": [],
   "author": "",
